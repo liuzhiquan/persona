@@ -252,7 +252,8 @@ describe("WorkbenchStage unified pan & zoom (embedded + fullscreen)", () => {
     mockViewportGeometry(canvas, 920, 480);
 
     const defaultZoom = Number(canvas.dataset.zoom);
-    expect(defaultZoom).toBeLessThanOrEqual(64);
+    expect(defaultZoom).toBeLessThanOrEqual(74);
+    expect(host.querySelector('[data-testid="uil-stage-hud"]')).not.toBeNull();
     expect(scaleBox.style.transform).toContain("translate3d(0px, 0px, 0)");
     expect(zoomReset.getAttribute("aria-label")).toContain(`${defaultZoom}%`);
     expect(zoomReset.title.length).toBeGreaterThan(0);
@@ -463,12 +464,29 @@ describe("WorkbenchStage unified pan & zoom (embedded + fullscreen)", () => {
     expect(Number(canvas.dataset.zoom)).toBe(zoomAfterPinch);
     expect(document.body.querySelector('[data-testid="uil-quick-popover"]')).not.toBeNull();
 
-    // 4. Switching form factor to Phone resets zoom & pan cleanly.
+    // 4. Switching form factor to Phone via unified Device dropdown resets zoom & pan cleanly.
+    const scopeTrigger = fsRoot.querySelector<HTMLButtonElement>('[data-testid="uil-scope-trigger"]')!;
+    await act(async () => scopeTrigger.click());
+    await flush();
     const phoneBtn = fsRoot.querySelector<HTMLButtonElement>('[data-form-btn="compact"]')!;
     await act(async () => phoneBtn.click());
     await flush();
     expect(canvas.dataset.panX).toBe("0");
     expect(canvas.dataset.panY).toBe("0");
+
+    // Clicking StageViewportHud controls inside the canvas never starts canvas pan.
+    const hudZoomIn = fsRoot.querySelector<HTMLButtonElement>('[data-testid="uil-zoom-in"]')!;
+    const zoomBeforeHud = Number(canvas.dataset.zoom);
+    await act(async () => {
+      hudZoomIn.dispatchEvent(makePointerEvent("pointerdown", { clientX: 900, clientY: 700 }));
+      window.dispatchEvent(makePointerEvent("pointermove", { clientX: 960, clientY: 740 }));
+      window.dispatchEvent(makePointerEvent("pointerup", { clientX: 960, clientY: 740 }));
+      hudZoomIn.click();
+    });
+    await flush();
+    expect(canvas.dataset.panX).toBe("0");
+    expect(canvas.dataset.panY).toBe("0");
+    expect(Number(canvas.dataset.zoom)).toBeGreaterThan(zoomBeforeHud);
 
     // 5. Exiting fullscreen resets embedded view cleanly.
     const exitBtn = fsRoot.querySelector<HTMLButtonElement>('[data-testid="uil-fullscreen-toggle"]')!;

@@ -9,11 +9,11 @@ import (
 	"errors"
 	"maps"
 	"net/http"
-	"strings"
 
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/extwire"
+	"github.com/nwverse/persona/server/internal/hub/pushburst"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/scriptnotify"
 )
@@ -41,64 +41,8 @@ const (
 	kindAlert = "alert"
 )
 
-// actionIDsHash computes an 8-hex hash of the action IDs for the category identifier (ext.<extension>.<hash>).
-func actionIDsHash(actions []wire.NotifyAction) string {
-	ids := make([]string, len(actions))
-	for i, a := range actions {
-		ids[i] = a.ID
-	}
-	sum := sha256.Sum256([]byte(strings.Join(ids, ",")))
-	return hex.EncodeToString(sum[:4])
-}
-
-// notifyPayload is the APNs alert for a caller's notification. Like the interaction alerts it threads by session and
-// carries machine_id / session_id, so a tap opens the session. For extension callers (extID != ""), missing session threads
-// by extension.<extID>, actions set aps.category (ext.<extID>.<hash>), and extension_notification carries the action spec.
 func notifyPayload(r notifyRequest, machine, extID string) map[string]any {
-	alert := map[string]any{"title": r.Title, "body": r.Body}
-	if machine != "" {
-		alert["subtitle"] = machine
-	}
-	aps := map[string]any{"alert": alert, "sound": "default", "interruption-level": r.Level}
-	if r.Silent {
-		delete(aps, "sound")
-	}
-	if r.SessionID != "" {
-		aps["thread-id"] = r.SessionID.String()
-	} else if extID != "" {
-		aps["thread-id"] = "extension." + extID
-	}
-	if extID != "" && len(r.Actions) > 0 {
-		aps["category"] = "ext." + extID + "." + actionIDsHash(r.Actions)
-		// Register a new category before delivery even when the app is in the background.
-		aps["mutable-content"] = 1
-	}
-	payload := map[string]any{"aps": aps, "machine_id": r.MachineID.String(), "session_id": r.SessionID.String()}
-	if r.Link != "" {
-		payload["link"] = r.Link
-	}
-	if r.Route != "" {
-		payload["route"] = r.Route
-	}
-	if extID != "" {
-		extNotif := map[string]any{"extension": extID}
-		if r.Category != "" {
-			// The category id lets clients route the alert to its per-category channel (Android) and group it in
-			// notification settings; older clients ignore the unknown field.
-			extNotif["category"] = r.Category
-		}
-		if r.UI != "" {
-			extNotif["ui"] = r.UI
-		}
-		if r.State != "" {
-			extNotif["state"] = string(r.State)
-		}
-		if len(r.Actions) > 0 {
-			extNotif["actions"] = r.Actions
-		}
-		payload["extension_notification"] = extNotif
-	}
-	return payload
+	return pushburst.NotifyPayload(r, machine, extID)
 }
 
 // extensionOf is the extension a caller is, "" for any other credential.

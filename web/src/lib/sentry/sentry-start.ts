@@ -40,7 +40,6 @@ import {
   linkedErrorsIntegration,
   reportingObserverIntegration,
   spanStreamingIntegration,
-  startInactiveSpan,
   uiProfiler,
   userTimingIntegration,
   type BrowserOptions,
@@ -115,8 +114,6 @@ export interface SentryDeps {
 export interface SentryHandle {
   capture(error: unknown, how: { mechanism?: string; level?: SeverityLevel; componentStack?: string | null }): void;
   crumb(category: string, message: string, level: SeverityLevel): void;
-  /** A span of the page's own (lib/rum/sheet-bisect.ts, a temporary diagnostic), from start to end in epoch ms. */
-  span(name: string, attrs: Record<string, string | number>, start: number, end: number): void;
   stop(): void;
 }
 
@@ -318,15 +315,6 @@ export async function startSentry(deps: SentryDeps): Promise<SentryHandle | null
       },
       crumb(category, message, level) {
         if (!stopped) addBreadcrumb({ category, message, level });
-      },
-      span(name, attrs, start, end) {
-        if (stopped) return;
-        try {
-          const attributes = Object.fromEntries(Object.entries(attrs).map(([k, v]) => [`persona.probe.${k}`, v]));
-          startInactiveSpan({ name, op: "ui.probe", startTime: start / 1000, attributes, forceTransaction: true }).end(end / 1000);
-        } catch {
-          // a diagnostic is never worth an error
-        }
       },
       stop,
     };

@@ -329,7 +329,7 @@ func check(root string) error {
 		return errors.New(strings.Join(problems, "\n"))
 	}
 	fmt.Printf("portcheck: ok against persona %s\n", p.Source)
-	fmt.Printf("  version %s: the one %s records at the source\n", version, recordPath)
+	fmt.Printf("  version %s: at or above %s at the source\n", version, recordPath)
 	fmt.Printf("  %d files ported as they are (%d lines): imports rewritten, otherwise identical\n", nFiles, nLines)
 	fmt.Printf("  %d declarations in %d files of minimal copies (%d lines): each identical to the source's\n", nDecls, nDeclFiles, nDeclLines)
 	fmt.Printf("  %d declarations changed on purpose (%d of them the source's with struct fields left out, checked so)\n", len(p.ChangedDecls), nTrimmed)
@@ -363,10 +363,46 @@ func sameVersion(root string) (string, error) {
 	if err := json.Unmarshal(b, &manifest); err != nil {
 		return "", fmt.Errorf("persona-extension.json: %w", err)
 	}
-	if manifest.Version != record.Version {
-		return "", fmt.Errorf("persona-extension.json: version %q, but %s at the source says %q: publish the port under exactly that version", manifest.Version, recordPath, record.Version)
+	// The package publishes a version at or above the one the source records: the record names the code the port
+	// carries, and the package may add standalone-only fixes under a higher version without waiting for the hub's
+	// next record. A lower version never publishes.
+	if compareVersion(manifest.Version, record.Version) < 0 {
+		return "", fmt.Errorf("persona-extension.json: version %q, but %s at the source says %q: publish the port at that version or above", manifest.Version, recordPath, record.Version)
 	}
 	return manifest.Version, nil
+}
+
+// compareVersion compares two dotted numeric versions ("1.3.0" and "1.2.25"): -1, 0 or 1. Non-numeric suffixes are
+// read as zero, so a release is above its pre-release.
+func compareVersion(a, b string) int {
+	parts := func(s string) []int {
+		var out []int
+		for _, p := range strings.Split(s, ".") {
+			n := 0
+			for i := 0; i < len(p) && p[i] >= '0' && p[i] <= '9'; i++ {
+				n = n*10 + int(p[i]-'0')
+			}
+			out = append(out, n)
+		}
+		return out
+	}
+	as, bs := parts(a), parts(b)
+	for i := 0; i < max(len(as), len(bs)); i++ {
+		var x, y int
+		if i < len(as) {
+			x = as[i]
+		}
+		if i < len(bs) {
+			y = bs[i]
+		}
+		if x < y {
+			return -1
+		}
+		if x > y {
+			return 1
+		}
+	}
+	return 0
 }
 
 func changedFile(p *Port, f string) (Change, bool) {
@@ -755,12 +791,21 @@ func closure(srcDir string, roots []string, selected0, used, dropped map[string]
 			return nil, nil, err
 		}
 		if trim {
+			keptFields := map[string]bool{} // $PORT_KEEP fields (Type.Field, ",") a trimmed struct keeps whatever names them
+			for _, k := range strings.Split(os.Getenv("PORT_KEEP"), ",") {
+				if k = strings.TrimSpace(k); k != "" {
+					keptFields[k] = true
+				}
+			}
 			importNames := map[string]bool{}
 			for _, imp := range af.Imports {
 				importNames[importName(imp)] = true
 			}
 			for i := range ds {
-				if t, ok := trimFields(ds[i].text, func(typ, n string) bool { return used[n] && !dropped[typ+"."+n] }); ok {
+				if t, ok := trimFields(ds[i].text, func(typ, n string) bool {
+					name := typ + "." + n
+					return (used[n] || keptFields[name]) && !dropped[name]
+				}); ok {
 					d, err := reread(t, ds[i].file, importNames)
 					if err != nil {
 						return nil, nil, err

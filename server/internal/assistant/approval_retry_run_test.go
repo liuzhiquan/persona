@@ -62,7 +62,7 @@ func TestApprovalResultRetryEndsWithItsRun(t *testing.T) {
 		id := "ix_retry_live_run"
 		putApprovalJournal(t, a, approvaldurable.JournalEntry{ID: id, MachineID: "mac", SessionID: "s1",
 			Result: "Approval " + id + " is denied and is no longer pending.", UpdatedAt: time.Now().UTC()})
-		a.s.deliverApprovalResults() // s1 is not listed: a transient failure arms the retry
+		a.s.approvals.DeliverResults(journalPort(a.s)) // s1 is not listed: a transient failure arms the retry
 		preparedTestConversation(a)
 		waitApprovalResult(t, a, id)
 		waitFor(t, "the delivered result to leave the journal", func() bool { return len(storedApprovalJournal(t, a)) == 0 })
@@ -76,7 +76,7 @@ func TestApprovalResultRetryEndsWithItsRun(t *testing.T) {
 		id := "ix_retry_run_ended"
 		putApprovalJournal(t, a, approvaldurable.JournalEntry{ID: id, MachineID: "mac", SessionID: "s1",
 			Result: "Approval " + id + " is denied and is no longer pending.", UpdatedAt: time.Now().UTC()})
-		a.s.deliverApprovalResults() // s1 is not listed: a transient failure arms the retry
+		a.s.approvals.DeliverResults(journalPort(a.s)) // s1 is not listed: a transient failure arms the retry
 		endA()
 		// The conversation is listed again, on the stopped manager's hub too: a retry that outlived its run would
 		// deliver through it, beside the next manager.
@@ -99,8 +99,8 @@ func TestApprovalResultRetryEndsWithItsRun(t *testing.T) {
 		dB.add("mac", "Mac")
 		b, _, _ := approvalRetryManager(t, newFakeHub(), dB, st)
 		preparedTestConversation(b)
-		b.s.recoverApprovalJournals(context.Background()) // what the next manager's Run does first
-		waitApprovalResult(t, b, id)                      // fails on a second delivery
+		b.s.approvals.Recover(journalPort(b.s), context.Background()) // what the next manager's Run does first
+		waitApprovalResult(t, b, id)                                  // fails on a second delivery
 		waitFor(t, "the delivered result to leave the journal", func() bool { return len(storedApprovalJournal(t, b)) == 0 })
 		if got := approvalResultSends(b.f, id); got != 1 {
 			t.Fatalf("the next manager delivered %d results, want 1", got)

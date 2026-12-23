@@ -39,7 +39,7 @@ func sourceOfFacts(facts []fact) convworkapply.TodoSource {
 	}
 	return func(yield convworkapply.TodoYield) {
 		for i, f := range facts {
-			yield(ids[i], f.origin, f.doneAt, f.startError, f.waitState, f.doneBy, f.cancelledAt, f.phase, f.supervision)
+			yield(ids[i], f.origin, f.doneAt, f.startError, f.waitState, f.doneBy, f.cancelledAt, f.phase, f.supervision, f.held, f.heldUntil)
 		}
 	}
 }
@@ -193,6 +193,45 @@ func TestTodoWorkCacheHitAndInvalidation(t *testing.T) {
 	got2 := cache.TodoWorkCached(now.Add(time.Second), 3, withSource(3))
 	if got2["c1"].Running != 1 || got2["c2"].NeedsYou != 1 || scans.Load() != 1 {
 		t.Fatalf("cached TodoWorkCached = %+v scans=%d", got2, scans.Load())
+	}
+}
+
+func TestHeldSLADeadlineAndInvalidateRecompute(t *testing.T) {
+	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	deadline := now.Add(time.Hour)
+	held, heldUntil := true, deadline
+	scans := 0
+	withSource := func(fn func(uint64, convworkapply.TodoSource)) {
+		scans++
+		fn(5, func(yield convworkapply.TodoYield) {
+			yield("t", "conv", nil, "", nil, "", nil, assistantwire.TaskPhaseWaiting, "needs_user", held, heldUntil)
+		})
+	}
+
+	var cache convworkapply.Cache
+	if got := cache.TodoWorkCached(now, 5, withSource); len(got) != 0 || scans != 1 {
+		t.Fatalf("held TodoWorkCached = %+v scans=%d, want empty at first scan", got, scans)
+	}
+	if got := cache.TodoWorkCached(deadline.Add(-time.Nanosecond), 5, withSource); len(got) != 0 || scans != 1 {
+		t.Fatalf("before SLA deadline = %+v scans=%d, want cached empty", got, scans)
+	}
+	held = false
+	if got := cache.TodoWorkCached(deadline, 5, withSource); got["conv"].NeedsYou != 1 || scans != 2 {
+		t.Fatalf("at SLA deadline = %+v scans=%d, want needs_you=1 rescanned", got, scans)
+	}
+
+	var invalidated convworkapply.Cache
+	held, heldUntil = true, time.Time{}
+	if got := invalidated.TodoWorkCached(now, 5, withSource); len(got) != 0 || scans != 3 {
+		t.Fatalf("held before invalidate = %+v scans=%d, want empty", got, scans)
+	}
+	held = false
+	if got := invalidated.TodoWorkCached(now, 5, withSource); len(got) != 0 || scans != 3 {
+		t.Fatalf("same gen without invalidate = %+v scans=%d, want cached empty", got, scans)
+	}
+	invalidated.Invalidate()
+	if got := invalidated.TodoWorkCached(now, 5, withSource); got["conv"].NeedsYou != 1 || scans != 4 {
+		t.Fatalf("after invalidate = %+v scans=%d, want needs_you=1 rescanned", got, scans)
 	}
 }
 

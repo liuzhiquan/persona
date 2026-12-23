@@ -5,6 +5,10 @@ nonisolated struct TaskRouteFeatures: Equatable, Sendable {
     var writeRoutes = false
     /// The Task Kernel read routes and contracts (`tasks_contracts_v1`) are available.
     var tasksContracts = false
+    /// `TaskSummary` carries `quiet` and `priority`.
+    var tasksSummaryV2 = false
+    /// Committed Core write receipts carry `due_at`, `priority`, `project` and `cancelled_at`.
+    var tasksWriteAckV2 = false
     var personalTodos = false
     var taskWorkspace = false
     /// The hub reported the module system itself (`"modules"`), so a missing `module.*` flag means the module is
@@ -16,10 +20,22 @@ nonisolated struct TaskRouteFeatures: Equatable, Sendable {
     init(_ listed: Set<String>) {
         writeRoutes = listed.contains(TaskRouteCapabilities.writeRoutesFeature)
         tasksContracts = listed.contains(TaskRouteCapabilities.coreReadFeature)
+        tasksSummaryV2 = listed.contains(TaskRouteCapabilities.summaryV2Feature)
+        tasksWriteAckV2 = listed.contains(TaskRouteCapabilities.writeAckV2Feature)
         personalTodos = listed.contains(TaskRouteCapabilities.personalTodosFeature)
         taskWorkspace = listed.contains(TaskRouteCapabilities.taskWorkspaceFeature)
         modulesSupported = listed.contains(TaskRouteCapabilities.modulesMarker)
     }
+
+    /// The current contract for previews and direct value use. Network reads pass the target Manager's actual entry.
+    static let coreV2 = TaskRouteFeatures([
+        TaskRouteCapabilities.coreReadFeature,
+        TaskRouteCapabilities.writeRoutesFeature,
+        TaskRouteCapabilities.summaryV2Feature,
+        TaskRouteCapabilities.writeAckV2Feature,
+        TaskRouteCapabilities.personalTodosFeature,
+        TaskRouteCapabilities.modulesMarker,
+    ])
 
     /// The hub explicitly reported its module system but not Personal To-dos: the module is off, not an older hub.
     var personalTodosDisabled: Bool { modulesSupported && !personalTodos }
@@ -43,12 +59,15 @@ nonisolated enum PersonalTodosRoute: Equatable, Sendable {
 nonisolated enum TaskRouteCapabilities {
     static let writeRoutesFeature = "tasks_write_routes_v1"
     static let coreReadFeature = "tasks_contracts_v1"
+    static let summaryV2Feature = "tasks_summary_v2"
+    static let writeAckV2Feature = "tasks_write_ack_v2"
     static let modulesMarker = "modules"
     static let personalTodosFeature = "module.personal-todos"
     static let taskWorkspaceFeature = "module.task-workspace"
 
     private static let rememberedKeys: Set<String> = [
-        writeRoutesFeature, coreReadFeature, modulesMarker, personalTodosFeature, taskWorkspaceFeature,
+        writeRoutesFeature, coreReadFeature, summaryV2Feature, writeAckV2Feature,
+        modulesMarker, personalTodosFeature, taskWorkspaceFeature,
     ]
 
     /// Keeps what `group`'s hub last listed for these features, for clients that read no hello (Intents and

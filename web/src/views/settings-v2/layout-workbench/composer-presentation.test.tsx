@@ -528,8 +528,8 @@ describe("Phase 11-6: Workbench UI end-to-end interactions", () => {
         slot: "in-composer",
       },
     ]);
-    // Canvas IMMEDIATELY reflects ContextMeter inside in-composer slot!
-    const inBoxSlot = host.querySelector<HTMLElement>('[data-composer-slot="in-composer"]')!;
+    // Canvas IMMEDIATELY reflects ContextMeter inside in-composer-right slot!
+    const inBoxSlot = host.querySelector<HTMLElement>('[data-composer-slot="in-composer-right"]')!;
     expect(inBoxSlot.querySelector('[data-ui-placement="core/composer.context-meter"]')).not.toBeNull();
 
     // 4. Switch ContextMeter to Ring, then Percent from FloatBar -> immediate canvas update!
@@ -538,7 +538,7 @@ describe("Phase 11-6: Workbench UI end-to-end interactions", () => {
     });
     await flush(4);
     expect(
-      host.querySelector('[data-composer-slot="in-composer"] [data-ui-placement="core/composer.context-meter"]')
+      host.querySelector('[data-composer-slot="in-composer-right"] [data-ui-placement="core/composer.context-meter"]')
         ?.getAttribute("data-context-variant"),
     ).toBe("ring");
 
@@ -547,7 +547,7 @@ describe("Phase 11-6: Workbench UI end-to-end interactions", () => {
     });
     await flush(4);
     expect(
-      host.querySelector('[data-composer-slot="in-composer"] [data-ui-placement="core/composer.context-meter"]')
+      host.querySelector('[data-composer-slot="in-composer-right"] [data-ui-placement="core/composer.context-meter"]')
         ?.getAttribute("data-context-variant"),
     ).toBe("percent");
 
@@ -623,7 +623,7 @@ describe("Phase 11-6: Workbench UI end-to-end interactions", () => {
 
     // While in-flight, ChatScene immediately reflects the optimistic move.
     expect(
-      host.querySelector('[data-composer-slot="in-composer"] [data-ui-placement="core/composer.context-meter"]'),
+      host.querySelector('[data-composer-slot="in-composer-right"] [data-ui-placement="core/composer.context-meter"]'),
     ).not.toBeNull();
 
     // Simulate server error -> optimistic preview reverts cleanly, error banner displays, controls re-enable.
@@ -636,7 +636,7 @@ describe("Phase 11-6: Workbench UI end-to-end interactions", () => {
       host.querySelector('[data-composer-slot="bottom-bar"] [data-ui-placement="core/composer.context-meter"]'),
     ).not.toBeNull();
     expect(
-      host.querySelector('[data-composer-slot="in-composer"] [data-ui-placement="core/composer.context-meter"]'),
+      host.querySelector('[data-composer-slot="in-composer-right"] [data-ui-placement="core/composer.context-meter"]'),
     ).toBeNull();
     const banner = host.querySelector<HTMLElement>('[data-testid="uil-conflict-banner"]');
     expect(banner).not.toBeNull();

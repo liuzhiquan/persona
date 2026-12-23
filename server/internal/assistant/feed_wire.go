@@ -3,11 +3,13 @@ package assistant
 import (
 	"context"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/feed"
-	"github.com/nwverse/persona/server/internal/assistant/logicalhistory"
+	"github.com/nwverse/persona/server/internal/assistant/feedwindow"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
+	taskview "github.com/nwverse/persona/server/internal/assistant/task/projection"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -40,16 +42,8 @@ type feedClearWindow struct {
 type feedClearWindowKey struct{}
 
 func (s *Service) feedClearWindow(ctx context.Context, conversation string, before bool, now time.Time) (feedClearWindow, error) {
-	window := feedClearWindow{now: now}
-	st, ok := s.store().(logicalhistory.LogicalConversationStore)
-	if !ok {
-		return window, nil
-	}
-	c, err := st.LogicalConversation(ctx, s.settings(ctx).MachineID, conversation)
-	if err == nil && c != nil && c.ClearFloorAt != nil {
-		window.at, window.before = c.ClearFloorAt, before
-	}
-	return window, err
+	at, err := feedwindow.ClearFloorAt(ctx, s.store(), s.settings(ctx).MachineID, conversation)
+	return feedClearWindow{at: at, now: now, before: at != nil && before}, err
 }
 
 // pagedFeed is a page of the conversation's feed (feed.Component.Page) in the clear window tasks.go's route puts in
@@ -82,7 +76,20 @@ func (s *Service) shownFeed(ctx context.Context, conversation string, items []Fe
 // extensionFeed is what of a feed's items and of the plans they name an extension's token is shown
 // (feed.ExtensionFeed), the plans as tasks.go keeps them.
 func (s *Service) extensionFeed(ctx context.Context, items []FeedItem, plans map[string]*TaskPlan) ([]FeedItem, map[string]*TaskPlan, func(TaskCard) bool) {
-	return feed.ExtensionFeed(feedOf(s), ctx, items, plans, planScope)
+	return feed.ExtensionFeed(feedOf(s), ctx, items, plans, planScope, planWithParents)
+}
+
+// planWithParents is p with its tasks naming only the parents shown says a reader is shown (feed.ExtensionFeed).
+func planWithParents(p *TaskPlan, shown func(string) bool) *TaskPlan {
+	if p == nil {
+		return nil
+	}
+	cp := *p
+	cp.Tasks = slices.Clone(p.Tasks)
+	for i := range cp.Tasks {
+		taskview.KeepShown(shown, &cp.Tasks[i].PartOf, &cp.Tasks[i].RequestGate, &cp.Tasks[i].Parent)
+	}
+	return &cp
 }
 
 // planScope is what an extension's scope reads of a plan (feed.ExtensionFeed): its tasks' to-dos and directories, in
@@ -235,8 +242,15 @@ func (h feedHost) SessionTodos(want map[[2]string]bool) map[[2]string][]string {
 	return held
 }
 
+// Shown presents a page of a paged or open-feed read. Those reads cover a clipped window or a clear floor, so the
+// inbox's send and filing facts are projected onto the response only: a read of old, cleared data must not repair
+// stored rows. Full and raw reads keep shownFeed's durable reconciliation.
 func (h feedHost) Shown(ctx context.Context, conversation string, items []FeedItem) []FeedItem {
-	return h.s.shownFeed(ctx, conversation, items)
+	for i, item := range items {
+		items[i] = h.s.presentFeedItem(ctx, readTaskNotice(item), nil)
+	}
+	items = feed.PresentMessageCards(ctx, items, h.s.inboxCardDoneAt)
+	return h.s.logicalHistory().FilterArchivedFeed(ctx, conversation, items)
 }
 
 func (h feedHost) TodoOpen(id string) bool {

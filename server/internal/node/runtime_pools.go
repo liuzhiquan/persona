@@ -3,7 +3,7 @@ package node
 import (
 	"sort"
 
-	"github.com/nwverse/persona/server/internal/agentexec/runtimereg"
+	"github.com/nwverse/persona/server/internal/node/agentexec/runtimereg"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -15,7 +15,7 @@ import (
 // A runtime on the socket is offered the push with the "runtime_pools" hello feature; an older node never sees it, and
 // a daemon (a runtime the node dials, daemons.go) is not offered it: its workers run on another computer.
 //
-// The validate-and-bound rule lives in agentexec/runtimereg/pools.go; the JSON wire DTO is that record's alias.
+// The validate-and-bound rule lives in node/agentexec/runtimereg/pools.go; the JSON wire DTO is that record's alias.
 
 // runtimePoolReport is one pool as a runtime reports it.
 type runtimePoolReport = runtimereg.PoolReport

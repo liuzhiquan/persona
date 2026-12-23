@@ -44,24 +44,44 @@ class TodoDetailExtrasContractTest {
     }
 
     @Test
-    fun storedTodoImagePathStrictlyValidatesOwningRoute() {
-        val good = TodoImage(
-            id = "d0000000-0000-4000-8000-000000000001",
+    fun storedTodoImagePathAcceptsTaskAndLegacyRoutesWithManagerQueryAndValidatesEverySegment() {
+        val imageId = "d0000000-0000-4000-8000-000000000001"
+        val legacy = TodoImage(
+            id = imageId,
             mime = "image/png",
             width = 10,
             height = 10,
-            url = "/api/v1/todos/t1/images/d0000000-0000-4000-8000-000000000001",
+            url = "/api/v1/todos/t1/images/$imageId",
         )
+        val legacyPath = "/api/v1/todos/t1/images/$imageId"
+        val taskPath = "/api/v1/tasks/t1/images/$imageId"
+        assertEquals(legacyPath, storedTodoImagePath("t1", legacy))
         assertEquals(
-            "/api/v1/todos/t1/images/d0000000-0000-4000-8000-000000000001",
-            storedTodoImagePath("t1", good),
+            taskPath,
+            storedTodoImagePath("t1", legacy.copy(url = "$taskPath?manager=work")),
         )
-        // Wrong todo id, external URL, query suffix, or path traversal must be rejected.
-        assertNull(storedTodoImagePath("t2", good))
-        assertNull(storedTodoImagePath("t1", good.copy(url = "https://evil.example/api/v1/todos/t1/images/${good.id}")))
-        assertNull(storedTodoImagePath("t1", good.copy(url = "${good.url}?manager=other")))
-        assertNull(storedTodoImagePath("t1", good.copy(url = "/api/v1/todos/t1/images/../other")))
-        assertNull(storedTodoImagePath("", good))
+        // The path before '?' is validated; the manager query does not change the owning image route.
+        assertEquals(legacyPath, storedTodoImagePath("t1", legacy.copy(url = "  $legacyPath?manager=other  ")))
+        // A blank URL defaults to the Core route, matching CoreTaskDetailFormatting.validTaskImagePath.
+        assertEquals(taskPath, storedTodoImagePath("t1", legacy.copy(url = "")))
+        assertEquals(taskPath, storedTodoImagePath("t1", legacy.copy(url = "   ")))
+
+        // Wrong todo id, external URL, extra path segments, or path traversal must be rejected.
+        assertNull(storedTodoImagePath("t2", legacy))
+        assertNull(storedTodoImagePath("t1", legacy.copy(url = "https://evil.example$legacyPath")))
+        assertNull(storedTodoImagePath("t1", legacy.copy(url = "$legacyPath/../other")))
+        assertNull(storedTodoImagePath("t1", legacy.copy(url = "/api/v1/todos/t1/images/../other")))
+        assertNull(storedTodoImagePath("t1", legacy.copy(url = "$legacyPath/extra")))
+        assertNull(storedTodoImagePath("", legacy))
+        assertNull(storedTodoImagePath("t1", legacy.copy(id = "")))
+
+        // IDs are encoded as single path segments instead of accepting their raw separators.
+        val encoded = legacy.copy(id = "img/1")
+        assertEquals(
+            "/api/v1/tasks/t%201/images/img%2F1",
+            storedTodoImagePath("t 1", encoded.copy(url = "/api/v1/tasks/t%201/images/img%2F1")),
+        )
+        assertNull(storedTodoImagePath("t 1", encoded.copy(url = "/api/v1/tasks/t 1/images/img/1")))
     }
 
     @Test

@@ -149,7 +149,7 @@ func (p ModelPurpose) LaunchForm() string {
 	}
 	for _, id := range []string{p.ID, p.Parent} {
 		switch id {
-		case "assistant", "schedule", "inbox.agent", "lark.agent":
+		case "assistant", "schedule", "inbox.agent", "lark.agent", PurposeScheduleDefault, PurposeWorkoutReport:
 			return "headless"
 		case "agent.new", PurposeReviewCode:
 			return "engine"
@@ -252,6 +252,9 @@ const (
 	PurposeTimelineImportance = "timeline.importance"
 	// PurposeOrganize proposes groups for recent Persona chats from their titles (assistant/convorganize, #32854).
 	PurposeOrganize = "assistant.organize"
+	// PurposeOverviewOutline files a settled turn of the main conversation or of a direction into the Overview's
+	// question outline (assistant/overviewoutline/trigger.go, #38708).
+	PurposeOverviewOutline = assistantwire.PurposeOverviewOutline
 	// PurposeReviewCode is the opt-in model purpose for independent code reviews.
 	PurposeReviewCode = "review.code"
 	// PurposeReviewPlan is the opt-in direct-API model purpose for second opinions on plans and decisions.
@@ -305,6 +308,11 @@ var ModelPurposes = []ModelPurpose{
 	// Proposing groups for the recent Persona chats from their titles (assistant/convorganize, #32854): one short call
 	// with no tools when the owner asks, always on Sorting's model.
 	sharedModelPurpose(ModelPurpose{ID: PurposeOrganize, Group: "group_triage", Kind: "api"}, "inbox.triage"),
+	// Filing a settled turn of the main conversation or of a direction into the Overview's question outline
+	// (assistant/overviewoutline/trigger.go, #38708): at most one short call per direction every two minutes, with no
+	// tools. A record of its own, on Sorting's model until it is given another, so the owner may switch it off alone
+	// (assistantwire.PurposeCanDisable).
+	inheritedModelPurpose(ModelPurpose{ID: PurposeOverviewOutline, Group: "group_triage", Kind: "api"}, "inbox.triage"),
 	// The owner-words triage (ownerwords/triage): Sorting's model until it is given its own (OwnModelRecord, #28773).
 	inheritedModelPurpose(ModelPurpose{ID: assistantwire.PurposeOwnerWordsTriage, Group: "group_triage", Kind: "api"}, "inbox.triage"),
 	// Sorting's operations (triage_operations.go): each with its own record and its own count, on Sorting's model
@@ -347,6 +355,9 @@ var ModelPurposes = []ModelPurpose{
 	// by default, which is not logged in on every hub machine).
 	sharedModelPurpose(ModelPurpose{ID: "schedule", Group: "group_assistant", Kind: "launcher"}, "assistant"),
 	inheritedModelPurpose(ModelPurpose{ID: assistantwire.PurposeOwnerWordsProgress, Group: "group_assistant", Kind: "launcher"}, "assistant"), // ownerwords/progress
+	// Scheduled tasks that name no model, and the automatic workout report: the main chat's model until set apart (#38845).
+	inheritedModelPurpose(ModelPurpose{ID: PurposeScheduleDefault, Group: "group_assistant", Kind: "launcher"}, "assistant"),
+	inheritedModelPurpose(ModelPurpose{ID: PurposeWorkoutReport, Group: "group_assistant", Kind: "launcher"}, "assistant"),
 	// The background supervisor (supervise_background.go, #4927): the main chat's model until it is given its own, which
 	// may be a cheaper or a stronger one. In the catalog the apps list (modelConfigIDs, #5806): each app that asked for
 	// it by its own id draws it once, and one from before draws the row with the name sent here.
@@ -413,7 +424,7 @@ func IsTaskPurpose(id string) bool { return strings.HasPrefix(id, "task.") }
 
 // TaskModelPurpose describes a task's own model record and its conversation baseline on the execution machine.
 func TaskModelPurpose(taskID, machine string) ModelPurpose {
-	return inheritedModelPurpose(ModelPurpose{ID: "task." + taskID, CategoryID: "assistant", Kind: "launcher", MachineID: machine}, "assistant")
+	return inheritedModelPurpose(ModelPurpose{ID: "task." + taskID, CategoryID: "assistant", Kind: "launcher", MachineID: machine}, TaskDefaultPurpose(taskID))
 }
 
 func extensionModelPurpose(id string) ModelPurpose {

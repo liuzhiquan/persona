@@ -1,12 +1,12 @@
 // Package codexrewrite is a compatibility shim. The implementation lives in
-// server/internal/agentexec/codex/codexrewrite; this path keeps existing node
+// server/internal/node/agentexec/codex/codexrewrite; this path keeps existing node
 // and usagemeter callers compiling during the incremental extraction tracked
 // by #33387.
 //
 //persona:layer library
 package codexrewrite
 
-import cdxrewrite "github.com/nwverse/persona/server/internal/agentexec/codex/codexrewrite"
+import cdxrewrite "github.com/nwverse/persona/server/internal/node/agentexec/codex/codexrewrite"
 
 var CollectOpenThreads = cdxrewrite.CollectOpenThreads
 var IsUUID = cdxrewrite.IsUUID

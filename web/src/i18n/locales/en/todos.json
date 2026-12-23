@@ -215,7 +215,6 @@
   "status_parked": "Waiting",
   "status_tracking": "Tracking",
   "detail_direction_inherited_picker_hint": "Currently inherited from {name}. Apply to pin explicitly, pick another direction, or remove it.",
-  "notes_label": "Notes",
   "detail_parent_search_aria": "Filter parent goals",
   "detail_parent_search_placeholder": "Search parent goals…",
   "detail_parent_search_empty": "No matching parent goals.",

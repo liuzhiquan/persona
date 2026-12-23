@@ -33,7 +33,7 @@ func officialTestMarket(t *testing.T) *dormantMarket {
 	previous := Official
 	Official.SigningKey = key
 	t.Cleanup(func() { Official = previous })
-	return &dormantMarket{spec: Official.Spec, id: "official", key: key, sign: sign}
+	return &dormantMarket{spec: Official.Spec, id: officialMarketID(), key: key, sign: sign}
 }
 
 func privateTestMarket(t *testing.T) *dormantMarket {
@@ -297,7 +297,7 @@ func TestOrphanAdoptedByOfficialPackage(t *testing.T) {
 	check := func(p *Extension) {
 		t.Helper()
 		rec := p.Record
-		if rec.Source != SourceInstalled || !rec.BuiltinPredecessor || !rec.VerifiedBuiltinPredecessor() ||
+		if rec.Source != SourceInstalled || !rec.BuiltinPredecessor || !rec.VerifiedBuiltinPredecessor() || !rec.VerifiedLegacyDataOwner() ||
 			rec.PreviousOrigin != "builtin:"+dormantID || rec.PreviousVersion != "9.0.0" || rec.Version != "1.0.0" ||
 			!rec.Enabled || !sameJSON(rec.Config, orphan.Config) || !slices.Equal(rec.DisabledContributions, orphan.DisabledContributions) ||
 			!rec.InstalledAt.Equal(orphan.InstalledAt) || rec.StorageKey() != dormantID {

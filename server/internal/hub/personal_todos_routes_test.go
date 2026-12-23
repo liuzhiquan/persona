@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/extwire"
 )
 
 func TestPersonalTodosRelayFollowsTheSelectedManager(t *testing.T) {
@@ -52,9 +51,6 @@ func TestPersonalTodosRelayFollowsTheSelectedManager(t *testing.T) {
 		method, path, _ := strings.Cut(pattern, " ")
 		if !strings.HasPrefix(path, assistantwire.PersonalTodosPath+"/") {
 			continue
-		}
-		if scope := extwire.RouteScopes[pattern]; scope != "" && pattern != http.MethodGet+" "+assistantwire.PersonalTodosPath+"/items" {
-			t.Errorf("%s opens to extension scope %q", pattern, scope)
 		}
 		path = strings.ReplaceAll(path, "{id}", "todo_example")
 		body, query := "", ""

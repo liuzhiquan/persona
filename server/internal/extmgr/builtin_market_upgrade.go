@@ -52,11 +52,16 @@ func (h *Manager) builtinMarketUpgradePolicy(rec extension.MarketRecord, entry *
 			return false
 		}
 	}
-	if m.ID == githubwire.ID || m.ID == mailID {
-		if m.ID == mailID && !mailHandoff(m) || m.ID == githubwire.ID && !githubHandoff(m) {
+	switch m.ID {
+	case mailID:
+		if !mailHandoff(m) || !reflect.DeepEqual(old.Full.Connectors(), m.Connectors()) || !old.Record.Granted.Covers(m.Permissions) {
 			return false
 		}
-		if !reflect.DeepEqual(old.Full.Connectors(), m.Connectors()) || !old.Record.Granted.Covers(m.Permissions) {
+	case githubwire.ID:
+		// GitHub's contract lives in github_handoff.go: the A2 package adds a
+		// closed connector/UI/network delta, and only its new CI-log host may
+		// still await the owner's explicit permission confirmation.
+		if !githubHandoffUpgrade(old.Full, m) || !githubGrantAllows(old, m) {
 			return false
 		}
 	}
@@ -140,7 +145,7 @@ func localReaderPermissions(manifest *extension.Manifest) bool {
 	allowed := extension.Permissions{Hub: []string{extension.ScopeMachinesRead}}
 	node := manifest.Node
 	return allowed.Covers(manifest.Permissions) && !manifest.Permissions.HubAPI && slices.Equal(manifest.Permissions.Hub, allowed.Hub) &&
-		node.Permissions.Files && node.Permissions.MacOSPrivacy && len(node.Permissions.Network) == 0 && len(node.Secrets) == 0 &&
+		node.Permissions.Files && node.Permissions.MacOSPrivacy && !node.Permissions.AgentRuntimes && len(node.Permissions.Network) == 0 && len(node.Secrets) == 0 &&
 		len(manifest.Secrets) == 0 && len(manifest.Tools) == 0 && len(manifest.HostIntegrations) == 0 && manifest.Auth == nil
 }
 
@@ -197,48 +202,13 @@ func (ps *extensions) voiceStaysBuiltin(ctx context.Context, old *extension.Exte
 		voiceArchiveSet(ps.reg.SavedConfig(old))
 }
 
-// The connector id owns the historical sealed login, even on a build
-// without the module. Another extension cannot claim it by contribution.
-func claimsGitHub(m *extension.Manifest) bool {
-	return m.ID == githubwire.ID || slices.Contains(m.Items("connectors"), githubwire.ID)
-}
-
-func githubHandoff(m *extension.Manifest) bool {
-	if m == nil || m.ID != githubwire.ID || !m.Runtime.SpeaksRPC() || m.Runtime.HTTP || m.Runtime.IsDeno() || m.Node != nil || len(m.Contributes) != 1 {
-		return false
-	}
-	items := m.Connectors()
-	if len(items) != 1 || items[0].ID != m.ID || items[0].SendsAsUser || len(items[0].WritePolicies) != 0 || len(items[0].ArchiveSources) != 0 {
-		return false
-	}
-	allowed := extension.Permissions{GhLogin: true, Network: []string{"github.com", "api.github.com", "avatars.githubusercontent.com", "*.actions.githubusercontent.com"}}
-	return allowed.Covers(m.Permissions) && m.Permissions.GhLogin && len(m.Secrets) == 0 && len(m.HostIntegrations) == 0 && len(m.Tools) == 0 && m.Auth == nil &&
-		slices.Equal(slices.Sorted(slices.Values(items[0].Capabilities)), []string{"actions", "archive", "catalog", "events", "inbox", "login", "machines", "options", "recall", "settle", "status", "threads", "tools"})
-}
-
-func (h *Manager) trustedGitHub(rec extension.Record, m *extension.Manifest) bool {
-	if rec.ID != githubwire.ID || rec.Remote != nil || !githubHandoff(m) || !rec.Granted.Covers(m.Permissions) {
-		return false
-	}
-	if rec.Source == extension.SourceBuiltin {
-		return rec.UsesPublicRuntime()
-	}
-	return h.signedOfficialPackage(rec)
-}
-
 func (h *Manager) signedOfficialPackage(rec extension.Record) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), moduleMarketWait)
 	defer cancel()
 	return officialPackage(rec, h.signedMarketSpec(ctx))
 }
 
-// Reserve both the installation and connector names, including in a build
-// without the embedded program. Neither name grants access to a mailbox.
-func claimsMail(m *extension.Manifest) bool {
-	return m.ID == mailID || slices.Contains(m.Items("connectors"), mailID)
-}
-
-// The verified package must keep the exact read, write and archive capabilities.
+// The verified Mail package must keep the exact read, write and archive capabilities.
 func mailManifest() connector.Manifest {
 	return connector.Manifest{
 		Capabilities:  []connector.Capability{connector.CapActions, connector.CapArchive, connector.CapStatus, connector.CapTools},
@@ -259,28 +229,4 @@ func mailManifest() connector.Manifest {
 		Poll:  kbMailPoll,
 		Proxy: true,
 	}
-}
-
-func mailHandoff(m *extension.Manifest) bool {
-	if m == nil || m.ID != mailID || !m.Runtime.SpeaksRPC() || m.Runtime.HTTP || m.Runtime.IsDeno() || m.Node != nil || len(m.Contributes) != 1 {
-		return false
-	}
-	items := m.Connectors()
-	if len(items) != 1 || items[0].ID != mailID || items[0].SendsAsUser {
-		return false
-	}
-	allowed := extension.Permissions{Network: []string{"oauth2.googleapis.com", "gmail.googleapis.com", "login.microsoftonline.com", "imap.gmail.com", "smtp.gmail.com", "outlook.office365.com", "smtp.office365.com"}}
-	return reflect.DeepEqual(connectorManifest(items[0]), mailManifest()) && allowed.Covers(m.Permissions) && len(m.Secrets) == 0 && len(m.HostIntegrations) == 0 && len(m.Tools) == 0 && m.Auth == nil
-}
-
-// A fresh installation may supply public contributions but may not inherit
-// historical account secrets. Require the registry's verified predecessor.
-func (h *Manager) trustedMail(ctx context.Context, p *extension.Extension) bool {
-	if p == nil || !p.Record.Enabled || p.Record.Remote != nil || !p.Record.TrustedBuiltin() || !h.extensions.reg.ContributionProvider(ctx, p) || !mailHandoff(p.Manifest) || !p.Record.Granted.Covers(p.Full.Permissions) {
-		return false
-	}
-	if p.Record.Source == extension.SourceBuiltin {
-		return p.Record.UsesPublicRuntime()
-	}
-	return officialPackage(p.Record, h.signedMarketSpec(ctx))
 }

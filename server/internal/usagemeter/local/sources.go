@@ -6,9 +6,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/node/codexrewrite"
 	"github.com/nwverse/persona/server/internal/tokenuse"
 	"github.com/nwverse/persona/server/internal/tokenuse/usageparse"
+	"github.com/nwverse/persona/server/internal/usagemeter"
 )
 
 // UsageSource describes one agent's files. Each file gets its own parser.
@@ -119,7 +119,7 @@ func (c Codex) Paths(since time.Time) []string {
 
 // session is a rollout's thread: the id its name ends with, before a continued segment's own (rolloutID).
 func (Codex) Session(path string) string {
-	if id := codexrewrite.RolloutID(path); id != "" {
+	if id := usagemeter.CodexRolloutID(path); id != "" {
 		return id
 	}
 	return strings.TrimSuffix(strings.TrimSuffix(filepath.Base(path), ".zst"), ".jsonl")

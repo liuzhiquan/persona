@@ -1,6 +1,6 @@
 package node
 
-import "github.com/nwverse/persona/server/internal/agentexec/codex/codexlivetools"
+import "github.com/nwverse/persona/server/internal/node/agentexec/codex/codexlivetools"
 
 // The Codex live rollout reader, its record/item shapes and title folding live in
 // agentexec/codex/codexlivetools (node-free). This file keeps the historical

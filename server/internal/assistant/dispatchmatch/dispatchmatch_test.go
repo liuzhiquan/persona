@@ -58,6 +58,29 @@ func TestNeedsReason(t *testing.T) {
 	}
 }
 
+func TestReadonlyParkedDistinctSatisfied(t *testing.T) {
+	const override = "Owner confirmed separate start"
+	for _, tc := range []struct {
+		name     string
+		todoDone bool
+		parked   bool
+		reasons  map[string]string
+		want     bool
+	}{
+		{name: "parked todo with distinct reason passes", parked: true, reasons: map[string]string{"todo_ro": "independent validation"}, want: true},
+		{name: "active todo stays gated", parked: false, reasons: map[string]string{"todo_ro": "independent validation"}},
+		{name: "closed todo stays gated", todoDone: true, parked: true, reasons: map[string]string{"todo_ro": "independent validation"}},
+		{name: "blank reason stays gated", parked: true, reasons: map[string]string{"todo_ro": "  "}},
+		{name: "internal override wording stays gated", parked: true, reasons: map[string]string{"todo_ro": override}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := ReadonlyParkedDistinctSatisfied("todo_ro", tc.todoDone, tc.parked, tc.reasons, override); got != tc.want {
+				t.Fatalf("ReadonlyParkedDistinctSatisfied() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestReadonlyGateSatisfied(t *testing.T) {
 	const override = "Owner confirmed separate start"
 	for _, tc := range []struct {

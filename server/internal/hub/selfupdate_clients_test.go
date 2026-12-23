@@ -5,12 +5,16 @@ package hub
 import (
 	"bytes"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/hub/updateprogram"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -30,16 +34,16 @@ func TestUpgradeRiskGatesActionAndUnconfirmedInstallation(t *testing.T) {
 	}
 	client := proto.HubUpgradeCheck{Category: proto.HubUpgradeCategoryClient, Code: proto.HubUpgradeCodeClientIncompatible,
 		Severity: proto.HubUpgradeSeverityWarning, Affected: []proto.HubUpgradeAffected{proto.HubUpgradeAffectedOfflineClients}, NextStep: proto.HubUpgradeNextStepUpdateClient}
-	updater.setPreflightLocked(candidate, newPreflightResult([]proto.HubUpgradeCheck{client}))
+	updater.setPreflightLocked(candidate, updateprogram.NewPreflightResult([]proto.HubUpgradeCheck{client}))
 	if view := updater.view(); !view.CanUpdate || updater.wantsAuto() || !preflightBlocked(view.Upgrade.Checks) || view.Error != "" {
 		t.Fatalf("offline warning must allow the action but not the install: %+v", view)
 	}
-	updater.setPreflightLocked(candidate, newPreflightResult([]proto.HubUpgradeCheck{client, topologyFinding("upgrade_database")}))
+	updater.setPreflightLocked(candidate, updateprogram.NewPreflightResult([]proto.HubUpgradeCheck{client, updateprogram.TopologyFinding("upgrade_database")}))
 	if view := updater.view(); view.CanUpdate || updater.wantsAuto() || view.Upgrade.Risk != proto.HubUpgradeRiskHardBlock || view.Error == "" {
 		t.Fatalf("mixed risk allowed an update: %+v", view)
 	}
 	server.build.Channel = update.Dev
-	updater.setPreflightLocked(candidate, newPreflightResult([]proto.HubUpgradeCheck{client}))
+	updater.setPreflightLocked(candidate, updateprogram.NewPreflightResult([]proto.HubUpgradeCheck{client}))
 	if updater.view().CanUpdate {
 		t.Fatal("a warning enabled self-update on an unsupported channel")
 	}
@@ -165,9 +169,49 @@ func TestHubUpgradeHTTPWireFixture(t *testing.T) {
 	if !view.CanUpdate || status == nil || !status.Risk.Valid() || len(status.AffectedClients) != 2 {
 		t.Fatalf("lost HTTP upgrade information: %+v", view)
 	}
-	public := publicUpgradeStatus(status)
+	public := updateprogram.PublicUpgradeStatus(status)
 	if public.Risk != proto.HubUpgradeRiskClientCompatWarning || public.NewlyIncompatibleCount != 1 || public.PreviouslyIncompatibleCount != 1 ||
 		len(public.AffectedClients) != 0 || len(public.Checks) != 1 || public.Checks[0].NextStep != proto.HubUpgradeNextStepUpdateClient {
 		t.Fatalf("wrong public projection: %+v", public)
+	}
+}
+
+func TestNodePolicyManagerHelloWithoutUpdater(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		name := "disabled"
+		if enabled {
+			name = "enabled"
+		}
+		t.Run(name, func(t *testing.T) {
+			h := newTestHub(t)
+			h.cfg.AutoUpdateNodes = enabled
+			h.upd = nil
+			h.bus.idents = &memIdents{}
+			mux := http.NewServeMux()
+			h.busRoutes(mux)
+			srv := httptest.NewServer(mux)
+			t.Cleanup(srv.Close)
+			const id = "m-test"
+			remote := dialRawBus(t, srv, busToken(t, h, id, "Test manager"))
+			params := busManagerHello{ID: id, Capabilities: []string{assistantwire.CapabilityConfigOwn}}
+			var reply busHelloReply
+			if err := remote.call("manager.hello", params, &reply); err != nil {
+				t.Fatal(err)
+			}
+			if reply.Devices == nil || reply.Devices.AutoUpdateNodes {
+				t.Fatalf("uninitialized policy must withhold node updates: %+v", reply.Devices)
+			}
+			if h.upd != nil {
+				t.Fatal("manager hello initialized an updater as a side effect")
+			}
+			// Once initialized, the normal policy reader retains startup fallback.
+			h.upd = newUpdater(h)
+			if err := remote.call("manager.hello", params, &reply); err != nil {
+				t.Fatal(err)
+			}
+			if reply.Devices == nil || reply.Devices.AutoUpdateNodes != enabled {
+				t.Fatalf("initialized policy differs from startup choice: %+v", reply.Devices)
+			}
+		})
 	}
 }

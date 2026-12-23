@@ -3,9 +3,9 @@ package readonlyreport
 import (
 	"strings"
 
-	"github.com/nwverse/persona/server/internal/agentexec/codex/codexask"
-	"github.com/nwverse/persona/server/internal/agentexec/codex/codexhome"
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexask"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexhome"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 )
 

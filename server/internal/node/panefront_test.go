@@ -2,7 +2,7 @@ package node
 
 import (
 	"context"
-	"github.com/nwverse/persona/server/internal/agentexec/termhost/hostproc"
+	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/hostproc"
 	"os"
 	"path/filepath"
 	"strings"

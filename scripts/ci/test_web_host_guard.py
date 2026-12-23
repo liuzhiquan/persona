@@ -889,6 +889,182 @@ function projectTurnDisplay(opts) {
             with self.subTest(edit=edit[:90]):
                 self.assertTrue(compare(before, source.replace(choice, edit)))
 
+    def test_workbench_catalog_credits_registered_new_region_only(self):
+        path = guard.WORKBENCH_CATALOG
+        registry = (ROOT / guard.parity.WEB).read_text(encoding="utf-8")
+        catalog = slots.local()
+        owners = guard.discovery.Ownership("")
+        source = (ROOT / path).read_text(encoding="utf-8")
+        new_region = """  {
+    id: "core/agents.launch-bar",
+    domain: "agents",
+    scene: "agents",
+    containerKind: "ordered_with_more",
+    owner: "ui_placements",
+    titleKey: "settings-ui-layout.slot_agents_launch_bar",
+    descKey: "settings-ui-layout.slot_agents_launch_bar_desc",
+    icon: "plus",
+    clients: ["web"],
+    variants: [],
+    items: [
+      { id: "core/agents.launch-machine", titleKey: "k", descKey: "d", icon: "machine", defaultVisibility: "pinned" },
+      { id: "core/agents.launch-workspace", titleKey: "k", descKey: "d", icon: "folder", defaultVisibility: "pinned" },
+    ],
+  },
+"""
+        tail = source.rindex("];")
+        added = source[:tail] + new_region + source[tail:]
+
+        def compare(old, new, file_path=path, live=registry):
+            prior = {file_path: old}
+            base, _ = guard.page_entries(prior, self.parse, owners, catalog)
+            head, _ = guard.page_entries(
+                {file_path: new}, self.parse, owners, catalog,
+                lambda paths: {guard.parity.WEB: live} if guard.parity.WEB in paths else {}, prior,
+            )
+            return guard.violations(base, head)
+
+        self.assertEqual(compare(source, added), [])
+        self.assertTrue(compare(source, added, live=registry.replace("core/agents.launch-bar", "core/agents.other")))
+        for name, bad in (
+            ("unregistered-item", new_region.replace("core/agents.launch-workspace", "core/agents.unknown")),
+            ("host-protected-item", new_region.replace('defaultVisibility: "pinned"', 'hostProtected: true, defaultVisibility: "pinned"', 1)),
+            ("invalid-client", new_region.replace('clients: ["web"]', 'clients: ["desktop"]')),
+            ("duplicate-client", new_region.replace('clients: ["web"]', 'clients: ["web", "web"]')),
+            ("empty-items", new_region.replace(
+                '      { id: "core/agents.launch-machine", titleKey: "k", descKey: "d", icon: "machine", defaultVisibility: "pinned" },\n'
+                '      { id: "core/agents.launch-workspace", titleKey: "k", descKey: "d", icon: "folder", defaultVisibility: "pinned" },\n',
+                "",
+            )),
+            ("handler-on-item", new_region.replace('defaultVisibility: "pinned"', 'onClick: launch, defaultVisibility: "pinned"', 1)),
+            ("duplicate-new-region", new_region * 2),
+            ("duplicate-existing-region", new_region.replace("core/agents.launch-bar", "core/navigation.sidebar-header")
+             .replace("core/agents.launch-machine", "core/navigation.search-chats")
+             .replace("core/agents.launch-workspace", "core/navigation.theme")),
+        ):
+            with self.subTest(case=name):
+                self.assertTrue(compare(source, source[:tail] + bad + source[tail:]))
+
+        other_path = "web/src/views/settings-v2/other-catalog.ts"
+        self.assertTrue(compare("export const WORKBENCH_REGIONS = [];\n",
+                                f"export const WORKBENCH_REGIONS = [\n{new_region}];\n", file_path=other_path))
+
+    def test_workbench_secondary_scene_credits_registered_preview_zone_without_exempting_scene(self):
+        path = "web/src/views/settings-v2/layout-workbench/preview/scenes/FilesScene.tsx"
+        registry = (ROOT / guard.parity.WEB).read_text(encoding="utf-8")
+        catalog = slots.local()
+        owners = guard.discovery.Ownership("")
+        source = (ROOT / path).read_text(encoding="utf-8")
+        zone = """        {sideWorkspaceRegion && (
+          <PreviewZone
+            regionId="core/shell.side-workspace"
+            activeRegionId={activeRegionId}
+            focusedItemId={focusedItemId}
+            onSelectZone={onSelectZone}
+          >
+            {sideWorkspaceSplit.exposed.map((entry) => (
+              <div
+                key={entry.item.id}
+                data-ui-placement={entry.item.id}
+                onClick={pickItem("core/shell.side-workspace", entry.item.id)}
+              >
+                <IconButton icon={entry.item.icon} label={t(entry.item.titleKey)} size={24} iconSize={12} onClick={() => {}} />
+              </div>
+            ))}
+          </PreviewZone>
+        )}
+"""
+        decl = (
+            'const filePreviewRegion = regionsById.get("core/files.preview")!;\n'
+            '  const sideWorkspaceRegion = regionsById.get("core/shell.side-workspace");\n'
+            '  const sideWorkspaceSplit = visibleForBar(sideWorkspaceRegion?.items ?? [], showHidden);'
+        )
+        added = source.replace(
+            'const filePreviewRegion = regionsById.get("core/files.preview")!;', decl,
+        ).replace(
+            '        <PreviewZone\n          regionId="core/files.workspace-tabs"',
+            zone + '        <PreviewZone\n          regionId="core/files.workspace-tabs"',
+        )
+
+        def compare(old, new, file_path=path, live=registry):
+            prior = {file_path: old}
+            base, _ = guard.page_entries(prior, self.parse, owners, catalog)
+            head, _ = guard.page_entries(
+                {file_path: new}, self.parse, owners, catalog,
+                lambda paths: {guard.parity.WEB: live} if guard.parity.WEB in paths else {}, prior,
+            )
+            return guard.violations(base, head)
+
+        self.assertEqual(compare(source, added), [])
+        self.assertTrue(compare(source, added, live=registry.replace("core/shell.side-workspace", "core/shell.other")))
+        for name, bad_zone in (
+            ("unregistered-region", zone.replace("core/shell.side-workspace", "core/shell.unknown")),
+            ("non-noop-icon-button", zone.replace("onClick={() => {}}", "onClick={() => launch()}")),
+            ("hijacked-select-zone", zone.replace("onSelectZone={onSelectZone}", "onSelectZone={launch}")),
+            ("mismatched-pick-region", zone.replace('pickItem("core/shell.side-workspace"', 'pickItem("core/files.workspace-tabs"')),
+            ("extra-action-button", zone.replace("</PreviewZone>", '<button type="button" onClick={publish} /></PreviewZone>')),
+            ("duplicate-new-zone", zone * 2),
+            ("duplicate-existing-zone", zone.replace("core/shell.side-workspace", "core/files.workspace-tabs")),
+        ):
+            with self.subTest(case=name):
+                mutated = added.replace(zone, bad_zone)
+                if name == "duplicate-existing-zone":
+                    mutated = mutated.replace('regionsById.get("core/shell.side-workspace")',
+                                              'regionsById.get("core/files.workspace-tabs")')
+                self.assertTrue(compare(source, mutated))
+
+        non_scene = "web/src/views/files/NotAScene.tsx"
+        self.assertTrue(compare(source, added, file_path=non_scene))
+
+        # Newly added scene file (no base file in prior) still credits its registered zone,
+        # while rejecting unregistered zones and cross-scene duplicates.
+        shared_path = "web/src/views/settings-v2/layout-workbench/preview/previewShared.tsx"
+        shared_src = (ROOT / shared_path).read_text(encoding="utf-8")
+        new_scene_path = "web/src/views/settings-v2/layout-workbench/preview/scenes/SideWorkspaceScene.tsx"
+        new_scene = """import { t } from "../../../../../i18n";
+import { IconButton } from "../../../../../ui/atoms";
+import { createPickItem, PreviewZone, visibleForBar, type PreviewSceneCommonProps } from "../previewShared";
+
+export function SideWorkspaceScene({ regionsById, activeRegionId, focusedItemId, showHidden, onSelectZone, onSelectItem }: PreviewSceneCommonProps) {
+  const pickItem = createPickItem(onSelectItem);
+  const sideWorkspaceRegion = regionsById.get("core/shell.side-workspace");
+  const sideWorkspaceSplit = visibleForBar(sideWorkspaceRegion?.items ?? [], showHidden);
+  return (
+    <PreviewZone regionId="core/shell.side-workspace" activeRegionId={activeRegionId} focusedItemId={focusedItemId} onSelectZone={onSelectZone}>
+      {sideWorkspaceSplit.exposed.map((entry) => (
+        <div key={entry.item.id} data-ui-placement={entry.item.id} onClick={pickItem("core/shell.side-workspace", entry.item.id)}>
+          <IconButton icon={entry.item.icon} label={t(entry.item.titleKey)} size={24} iconSize={12} onClick={() => {}} />
+        </div>
+      ))}
+    </PreviewZone>
+  );
+}
+"""
+        def read_with_shared(paths):
+            out = {}
+            if guard.parity.WEB in paths:
+                out[guard.parity.WEB] = registry
+            if shared_path in paths:
+                out[shared_path] = shared_src
+            return out
+
+        base_empty, _ = guard.page_entries({}, self.parse, owners, catalog)
+        head_new, _ = guard.page_entries({new_scene_path: new_scene}, self.parse, owners, catalog, read_with_shared, {})
+        self.assertEqual(guard.violations(base_empty, head_new), [])
+
+        head_new_bad, _ = guard.page_entries(
+            {new_scene_path: new_scene.replace("core/shell.side-workspace", "core/shell.unknown")},
+            self.parse, owners, catalog, read_with_shared, {},
+        )
+        self.assertTrue(guard.violations(base_empty, head_new_bad))
+
+        # Adding the same registered zone in two scene files in one PR must fail snapshot-wide deduplication.
+        base_pair, _ = guard.page_entries({path: source}, self.parse, owners, catalog)
+        head_dup_across, _ = guard.page_entries(
+            {path: added, new_scene_path: new_scene}, self.parse, owners, catalog, read_with_shared, {path: source},
+        )
+        self.assertTrue(guard.violations(base_pair, head_dup_across))
+
     PROJECTION_HOST = "web/src/views/assistant/TaskOutcomesProbe.tsx"
     PROJECTION_BINDING = "web/src/views/assistant/task-outcomes-placements.ts"
     PROJECTION_ENTRY = "core/usage.task-outcomes.filters"
@@ -1698,9 +1874,10 @@ export function TypeSelect({ types, value, onChange }) {
         self.assertFalse(self.page_diff({path: source}, {path: restyled}))
 
     def test_conversation_row_callers_still_reject_bare_marks(self):
-        for path in ("web/src/views/shell/navigation/SidebarRows.tsx", "web/src/views/shell/navigation/AllChatsPopover.tsx"):
+        # All Persona chats draws the sidebar's own row (#38161): a mark beside that row is still a new one
+        for path, anchor in (("web/src/views/shell/navigation/SidebarRows.tsx", "{renderConversationRowDecorations("),
+                             ("web/src/views/shell/navigation/AllChatsPopover.tsx", "<SessionRow\n")):
             source = (ROOT / path).read_text(encoding="utf-8")
-            anchor = "{renderConversationRowDecorations("
             self.assertEqual(source.count(anchor), 1)
             for mark in ('<Icon name="target" />', '<PrioritySignal />'):
                 with self.subTest(path=path, mark=mark):
@@ -1747,8 +1924,8 @@ export function TypeSelect({ types, value, onChange }) {
              "onClick={openDirection} data-direction-indicator", "conversation-row/react/bindings/renderConversationRowDecorations"),
             ("web/src/views/shell/navigation/SidebarRows.tsx", "{renderConversationRowDecorations(",
              "<span onClick={openDirection} />{renderConversationRowDecorations(", "row-actions/react/bindings/link"),
-            ("web/src/views/shell/navigation/AllChatsPopover.tsx", "{renderConversationRowDecorations(",
-             "<span onClick={openDirection} />{renderConversationRowDecorations(", "row-actions/react/bindings/AllChatsPopover"),
+            ("web/src/views/shell/navigation/AllChatsPopover.tsx", "<SessionRow\n",
+             "<span onClick={openDirection} /><SessionRow\n", "row-actions/react/bindings/AllChatsPopover"),
             ("web/src/views/AgentRowMenu.tsx", "onSelect: () => onRename(s)", "onSelect: null", "context-menu"),
             ("web/src/views/extensions/ExtensionPlaces.tsx", "onLinkClick(e, to)", "exportCard(e, to)", "bindings/head"),
             ("desktop/src/live.ts", 'action: "hang-up"', 'action: "share"', "liveMenu"),
@@ -1915,7 +2092,8 @@ export function TypeSelect({ types, value, onChange }) {
         seam_sources = {"web/src/views/chat/chat-surface.tsx"}
         # ChatView statically mounts SwarmBoardSlot, which lazy-mounts SwarmBoardBar; the lazy edge is resolved
         # from the same snapshot and both modules are part of the real header reachability graph (#34453).
-        lazy_sources = {CHAT + "SwarmBoardSlot.tsx", CHAT + "SwarmBoardBar.tsx"}
+        # MessageActions lazy-mounts MessageOutlineSlot the same way, once its placement is visible (#39086).
+        lazy_sources = {CHAT + "SwarmBoardSlot.tsx", CHAT + "SwarmBoardBar.tsx", CHAT + "MessageOutlineSlot.tsx"}
         self.assertEqual(loaded - set(WEB["builders"]["callers"]) - {HOST, BINDING, guard.parity.WEB},
                          WEB["bindings"]["renderers"].keys() | set(WEB["bindings"]["children"]) |
                          WEB["builders"]["arrays"].keys() |

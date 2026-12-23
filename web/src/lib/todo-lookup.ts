@@ -100,11 +100,13 @@ function taskDetailToTodo(detail: TaskDetailsResponse): Todo | undefined {
  * open half of {@link isClosedForHistory}: a normal completed row (no `start_error`) and a cancelled failed start
  * ({@link isCancelled}) are already settled by the `/tasks/{id}` read alone, as is any row that already carries a
  * `view`. Only an uncancelled `start_error` cold row missing `view` — whether or not the hub stamped it with
- * `done_at`, as `ProjectStartFailure` does — is ambiguous until its `view` is read: `isSupersededFailedStart`
- * recognizes closure solely from `view`.
+ * `done_at`, as `ProjectStartFailure` does — is ambiguous unless the authoritative `failed_start_superseded` scalar
+ * (`tasks_summary_v2`, present on every modern failed-start row) or a `view` is present. Older Managers omit both
+ * the scalar and the view, so the legacy supplemental read remains their strictly bounded N-1 fallback.
  */
 function needsSupersededView(todo: Todo, fromTaskDetail: boolean): boolean {
-  return fromTaskDetail && Boolean(todo.start_error) && !isCancelled(todo) && !todo.view;
+  return fromTaskDetail && Boolean(todo.start_error) && !isCancelled(todo) && !todo.view &&
+    todo.failed_start_superseded === undefined;
 }
 
 /**

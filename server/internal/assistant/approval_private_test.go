@@ -26,7 +26,7 @@ func TestPrivateApprovalRenewsJustMeForAnswerAndResultTurns(t *testing.T) {
 	if !ok || !ix.Private || !ix.CanClarify {
 		t.Fatalf("card raised in a Just me turn = %+v, present=%v", ix, ok)
 	}
-	if err := ft.s.clarify(context.Background(), ix.ID, "Why?", "owner-private-turns", nil); err != nil {
+	if err := clarifyFlow.ClarifyAt(clarifyPortFor(ft.s), context.Background(), ix.ID, "Why?", "owner-private-turns", nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	awaitPreparedTest(t, done)
@@ -58,7 +58,7 @@ func TestPrivateApprovalQueuedResultRenewsJustMeAfterRestart(t *testing.T) {
 	ft.s.justMeStarted("mac", "s1", true, false)
 	done := startPreparedInteraction(t, ft, proto.Interaction{ID: "ix_private_delayed", MachineID: "mac", SessionID: "s1",
 		Kind: proto.IxPermission, ToolName: "persona_settings", Private: true}, approvalops.Operation{})
-	if err := ft.s.clarify(context.Background(), "ix_private_delayed", "Why?", "owner-private-delayed", nil); err != nil {
+	if err := clarifyFlow.ClarifyAt(clarifyPortFor(ft.s), context.Background(), "ix_private_delayed", "Why?", "owner-private-delayed", nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	awaitPreparedTest(t, done)
@@ -116,7 +116,7 @@ func TestPrivateApprovalRecoveredJournalKeepsJustMe(t *testing.T) {
 
 	// No earlier journal row: the terminal fallback must not silently drop the
 	// Private marker while recovering the delivery record.
-	ft.s.approvalJournalFinished(context.Background(), proto.Interaction{
+	ft.s.approvals.Finished(journalPort(ft.s), context.Background(), proto.Interaction{
 		ID: "ix_private_recovered", MachineID: "mac", SessionID: "s1", Private: true,
 	}, "cancelled", "nothing was executed", true)
 	if result := waitApprovalResult(t, ft, "ix_private_recovered"); !strings.Contains(result, "nothing was executed") {

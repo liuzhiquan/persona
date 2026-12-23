@@ -14,6 +14,7 @@ import {
 } from "../../../lib/ui-placements-client";
 import type { UIPlacementScope } from "../../../lib/ui-placements-wire";
 import { hasRecommendedPrivateSavedPrompts, resolvePrivateSavedPromptsRegion } from "../interface-layout-model";
+import { useWorkbenchEntryAvailability } from "./module-gating";
 import { createWorkbenchProjection, selectFeedDomains, withNavigationPreferences } from "./projection";
 import type { WorkbenchNavigation } from "./useWorkbenchNavigation";
 
@@ -71,8 +72,15 @@ export function useWorkbenchLayout(
   );
 
   const sidebarNavModified = useMemo(() => chosen(sidebarPrefs), [sidebarPrefs]);
+  const { isAvailable: isEntryAvailable, availabilityKey } = useWorkbenchEntryAvailability(shownManagerId);
 
-  const projectScope = useMemo(() => createWorkbenchProjection(displaySnapshot), [displaySnapshot]);
+  const projectScope = useMemo(
+    () => {
+      void availabilityKey;
+      return createWorkbenchProjection(displaySnapshot, isEntryAvailable);
+    },
+    [availabilityKey, displaySnapshot, isEntryAvailable],
+  );
   const projected = projectScope(effectiveScope, formFactor);
   const projection = useMemo(
     () => withNavigationPreferences(projected, overviewPrefs, sidebarNavModified, localDirectionBadge),
@@ -115,7 +123,7 @@ export function useWorkbenchLayout(
     formFactor, effectiveScope, explicitPatchScope, readOnlyReason, privateReadOnlyReason,
     publicWritable, privateWritable, sidebarNavModified, overviewModified,
     resolvedRegions, visibleRegions, regionsById, activeResolved, activeRegion, privateResolved, previewPinnedSavedPrompts,
-    totalHiddenCount, modifiedRegionCount, feedDomains, showPrivateSavedPromptsInFeed,
+    totalHiddenCount, modifiedRegionCount, feedDomains, showPrivateSavedPromptsInFeed, isEntryAvailable,
   };
 }
 

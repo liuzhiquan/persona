@@ -1,0 +1,8 @@
+{
+  "name": "Quick capture",
+  "description": "Save a note or link immediately, without starting a conversation.",
+  "ui": {
+    "inbox": "Quick capture",
+    "active": "Quick capture"
+  }
+}

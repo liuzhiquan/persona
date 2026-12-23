@@ -31,7 +31,7 @@ The checks that do refuse the master token can be bypassed:
   `byOwnDevice`. The only trace is a "new device paired" notification, or a log line when push is not set up.
 - **Cards** can be answered with the master token: permission, plan and question cards, "Always" included. Only
   hand-off cards refuse it (`fleetRoutesRelayed` in `server/internal/hub/fleet_link.go`, `serveChoose` in
-  `server/internal/hub/choose.go`). So an Agent with the token can approve the card its own action raised.
+  `server/internal/hub/fleet_link.go`). So an Agent with the token can approve the card its own action raised.
 - **The admin UI** needs a password session, but `personad hub admin reset-password` writes a new password straight
   into Postgres with `database_url` from `hub.json`, reading it from standard input when there is no terminal
   (`adminResetPassword` in `server/internal/hub/admin_cli.go`).

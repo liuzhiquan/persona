@@ -5,12 +5,12 @@ package node
 import (
 	"context"
 
-	"github.com/nwverse/persona/server/internal/agentexec/codex/codexdiscovery"
-	"github.com/nwverse/persona/server/internal/agentexec/codex/codextakeover"
-	"github.com/nwverse/persona/server/internal/agentexec/termhost/orcahost"
 	"github.com/nwverse/persona/server/internal/herdr"
 	"github.com/nwverse/persona/server/internal/herdrcore"
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdiscovery"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codextakeover"
+	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/orcahost"
 )
 
 // Test hooks for OS process-environment and tmux-foreground verification.

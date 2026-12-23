@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/overviewdigest"
 	"github.com/nwverse/persona/server/internal/assistant/overviewoutline"
 	"github.com/nwverse/persona/server/internal/assistant/reconcile"
+	taskview "github.com/nwverse/persona/server/internal/assistant/task/projection"
 	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
 	"github.com/nwverse/persona/server/internal/assistant/todolist"
 	"github.com/nwverse/persona/server/internal/assistant/traytell"
@@ -355,6 +356,10 @@ func (s *Service) viewedTodoRuns(ctx context.Context, id string, extension, lega
 				return listedTodo{}, nil, false, err
 			}
 			hierarchy = visible
+			*t.taskSummary = taskview.ShownTo(true, visible, func(row listedTodo) string { return row.ID })(*t.taskSummary)
+			t = t.forExtension(func(id string) bool {
+				return slices.ContainsFunc(visible, func(row listedTodo) bool { return row.ID == id })
+			})
 		} else {
 			populateTodoParentTitles(hierarchy)
 		}
@@ -366,14 +371,6 @@ func (s *Service) viewedTodoRuns(ctx context.Context, id string, extension, lega
 		}
 	}
 	t.Todo = s.withBrief(t.Todo)
-	if extension {
-		t.DecisionLater = nil
-		if t.Ask != nil { // web-only home hint: never hand the owner's session id to an extension token
-			ask := *t.Ask
-			ask.AskConversation = ""
-			t.Ask = &ask
-		}
-	}
 	return t, p.facts[i].Sessions, true, nil
 }
 
@@ -491,14 +488,14 @@ func (s *Service) todoReconcileRoutes() {
 	reconcile.RegisterRoutes(taskRoutesOf(s).HandleWave0, s.reconciler(), fullRole, record, s.ownerDoneTodo)
 }
 
-// overviewDigestRoutes registers the Overview's manager-owned read pair. Scoring/clustering and
-// attention aggregation stay in their application packages; this root seam supplies the digest's
-// hydrated input and the shared store/clock accessors. overviewdigest.Register owns both wire-route
-// registrations, so the hub standard-relays them and the assistant root does not grow.
-func (s *Service) overviewDigestRoutes() {
+// overviewDigestRoutes registers the Overview's manager-owned read pair and the outline's routes, and returns the
+// outline's automatic extraction (#38708), a kernel module New registers. Scoring, clustering, attention and the
+// extraction's state stay in their application packages; this root seam supplies the digest's hydrated input and the
+// shared accessors. The packages own their wire-route registrations, so the hub standard-relays them.
+func (s *Service) overviewDigestRoutes() *overviewoutline.Trigger {
 	overviewdigest.Register(s, s.handle, func() any { return s.store() }, s.todoViewNow)
-	overviewoutline.Register(s.handle, func() any { return s.store() }, s.todoViewNow, func(ctx context.Context) string { return answerLanguage(string(s.botLang(ctx))) },
-		func(ctx context.Context) map[string]string { return s.todoDirectionLabels(ctx, s.settings(ctx)) }) // #38708
+	return overviewoutline.Register(s.handle, s, s.todoViewNow, func(ctx context.Context) string { return answerLanguage(string(s.botLang(ctx))) },
+		func(ctx context.Context) map[string]string { return s.todoDirectionLabels(ctx, s.settings(ctx)) }, s.isMain, s.isLeader, s.models().PurposeModel)
 }
 
 // OverviewDigestInput implements overviewdigest.Source over the same hydrated read as GET /api/v1/todos.

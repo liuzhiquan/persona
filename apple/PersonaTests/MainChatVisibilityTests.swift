@@ -218,8 +218,10 @@ import PersonaWire
     @Test func oneStateOfTheListIsBuiltAtMostTwice() {
         var budget = ListMendBudget()
         #expect((0..<5).map { _ in budget.spend(state(["a", "b"])) } == [true, true, false, false, false])
-        #expect(budget.spend(state(["a", "b", "c"])))
-        #expect(budget.spend(state(["a", "b"], width: 844)))
+        let allowedWithAnotherRow = budget.spend(state(["a", "b", "c"]))
+        #expect(allowedWithAnotherRow)
+        let allowedAtAnotherWidth = budget.spend(state(["a", "b"], width: 844))
+        #expect(allowedAtAnotherWidth)
     }
 
     @Test func aListFlippingBetweenTwoStatesRunsOutToo() {

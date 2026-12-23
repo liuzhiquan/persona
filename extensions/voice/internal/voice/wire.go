@@ -48,6 +48,23 @@ type quietContextWire interface {
 	quietContext(s string) []any
 }
 
+// common sets in sess what the live and realtime wires start a session with alike: text-only output, the
+// instructions and the tools, each when s has it.
+func (s session) common(sess map[string]any) {
+	if s.TextOnly {
+		sess["output_modalities"] = []string{"text"}
+	}
+	if s.Instructions != "" {
+		sess["instructions"] = s.Instructions
+	}
+	if len(s.Tools) > 0 {
+		sess["tools"] = s.Tools
+	}
+}
+
+// heardWire: the upstream can be told the text the user heard of a reply cut while TTS spoke it (pipeline, #33179).
+type heardWire interface{ heard(reply, text string) any }
+
 // session is what a conversation starts the service with.
 type session struct {
 	Model, Voice, Instructions string
@@ -95,6 +112,8 @@ type event struct {
 	rate             int
 	captions         bool     // evStarted: the interim-caption extension was granted
 	modalities       []string // evStarted: output_modalities echoed by the service, if any
+	// tag is an evAssistant's expression tag, cut from text by the call (avatarTagged), never by a wire ("" none).
+	tag string
 }
 
 func newWire(dialect string) wire {
@@ -104,7 +123,9 @@ func newWire(dialect string) wire {
 	case DialectRealtime:
 		return realtimeWire{}
 	case DialectVolc:
-		return volcWire{}
+		return &volcWire{}
+	case DialectPipeline:
+		return pipelineWire{}
 	}
 	return liveWire{}
 }
@@ -113,7 +134,7 @@ func newWire(dialect string) wire {
 // The codex dialect has no known text-only output field; calls on it drop upstream audio instead.
 func supportsTextOnly(w wire) bool {
 	switch w.(type) {
-	case liveWire, realtimeWire:
+	case liveWire, realtimeWire, pipelineWire:
 		return true
 	}
 	return false
@@ -139,15 +160,7 @@ func (liveWire) start(s session) any {
 	} else {
 		sess["delegation"] = map[string]any{"type": "client"}
 	}
-	if s.TextOnly {
-		sess["output_modalities"] = []string{"text"}
-	}
-	if s.Instructions != "" {
-		sess["instructions"] = s.Instructions
-	}
-	if len(s.Tools) > 0 {
-		sess["tools"] = s.Tools
-	}
+	s.common(sess)
 	return map[string]any{"type": "session.start", "session": sess}
 }
 
@@ -231,11 +244,7 @@ func (liveWire) decode(raw []byte) []event {
 		}
 		return []event{{kind: evStarted, rate: rate, captions: captionExtensionGranted(f.Session.Extensions), modalities: f.Session.OutputModalities}}
 	case "session.output_audio.delta":
-		pcm, err := base64.StdEncoding.DecodeString(f.Delta)
-		if err != nil || len(pcm) == 0 {
-			return nil
-		}
-		return []event{{kind: evAudio, audio: pcm}}
+		return audioEvent(f.Delta)
 	case "session.input_transcript.delta":
 		return []event{{kind: evUser, text: f.Delta}}
 	case "session.output_transcript.delta":
@@ -387,11 +396,7 @@ func (codexWire) decode(raw []byte) []event {
 	case "session.started":
 		return []event{{kind: evStarted}}
 	case "output_audio.delta":
-		pcm, err := base64.StdEncoding.DecodeString(f.Audio)
-		if err != nil || len(pcm) == 0 {
-			return nil
-		}
-		return []event{{kind: evAudio, audio: pcm}}
+		return audioEvent(f.Audio)
 	case "input_transcript.added":
 		return []event{{kind: evUser, text: f.Item.Text}}
 	case "output_transcript.added":
@@ -477,6 +482,15 @@ func runeTokens(r rune) float64 {
 	return 0.25
 }
 
+// audioEvent is the service's base64 audio delta as an evAudio (none when it holds no audio).
+func audioEvent(delta string) []event {
+	pcm, err := base64.StdEncoding.DecodeString(delta)
+	if err != nil || len(pcm) == 0 {
+		return nil
+	}
+	return []event{{kind: evAudio, audio: pcm}}
+}
+
 func runeLen(s string) int { return utf8.RuneCountInString(s) }
 
 func clipRunes(s string, n int) string {
@@ -537,15 +551,7 @@ func (realtimeWire) start(s session) any {
 		audio["output"] = output
 	}
 	sess := map[string]any{"type": "realtime", "audio": audio}
-	if s.TextOnly {
-		sess["output_modalities"] = []string{"text"}
-	}
-	if s.Instructions != "" {
-		sess["instructions"] = s.Instructions
-	}
-	if len(s.Tools) > 0 {
-		sess["tools"] = s.Tools
-	}
+	s.common(sess)
 	return map[string]any{"type": "session.update", "session": sess}
 }
 
@@ -636,11 +642,7 @@ func (realtimeWire) decode(raw []byte) []event {
 		}
 		return []event{{kind: evStarted, rate: 24000, name: name, modalities: mods}}
 	case "response.audio.delta", "response.output_audio.delta":
-		pcm, err := base64.StdEncoding.DecodeString(f.Delta)
-		if err != nil || len(pcm) == 0 {
-			return nil
-		}
-		return []event{{kind: evAudio, audio: pcm}}
+		return audioEvent(f.Delta)
 	case "conversation.item.input_audio_transcription.delta":
 		return []event{{kind: evUser, text: f.Delta}}
 	case "conversation.item.input_audio_transcription.completed":

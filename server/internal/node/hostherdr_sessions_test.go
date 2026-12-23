@@ -5,7 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/nwverse/persona/server/internal/agentexec/termhost/herdr/classic"
+	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/herdr/classic"
 	"io"
 	"log"
 	"os"

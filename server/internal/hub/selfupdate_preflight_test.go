@@ -6,9 +6,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/nwverse/persona/server/internal/hub/updateprogram"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -19,7 +21,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/db/dbtest"
-	"github.com/nwverse/persona/server/internal/hub/upgradetest"
+	"github.com/nwverse/persona/server/internal/hub/updateprogram/upgradetest"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/managerconf"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -107,7 +109,7 @@ func TestPreflightRequestersNowByLockedConcurrentRace(t *testing.T) {
 	ctx := context.WithValue(context.WithValue(t.Context(), principalKey{}, principal{ID: "phone"}), requestClientKey{}, requestClient{Platform: "android"})
 	var gotID string
 	var requesting bool
-	u.visitUpgradeClients(ctx, map[string]assistantwire.ClientApp{}, func(id string, _ assistantwire.ClientApp, _, req bool) { gotID, requesting = id, req })
+	updateprogram.VisitUpgradeClients(ctx, updateprogram.PreflightDeps{Inventory: u.h, Requesters: u.preflightRequesters}, map[string]assistantwire.ClientApp{}, func(id string, _ assistantwire.ClientApp, _, req bool) { gotID, requesting = id, req })
 	if gotID != "phone" || !requesting {
 		t.Fatalf("no-job context requester missing: id=%q requesting=%v", gotID, requesting)
 	}
@@ -122,7 +124,7 @@ func TestPreflightRequestersNowByLockedConcurrentRace(t *testing.T) {
 	}()
 	for range 100 {
 		_ = u.preflightRequesters(ctx)
-		u.visitUpgradeClients(ctx, nil, func(string, assistantwire.ClientApp, bool, bool) {})
+		updateprogram.VisitUpgradeClients(ctx, updateprogram.PreflightDeps{Inventory: u.h, Requesters: u.preflightRequesters}, nil, func(string, assistantwire.ClientApp, bool, bool) {})
 	}
 	<-done
 }
@@ -384,7 +386,7 @@ func TestOptInReleaseRejectsInvalidCandidateProcessOutput(t *testing.T) {
 		view.Why != su(i18n.En, "upgrade_check_unavailable") || view.Error != view.Why {
 		t.Fatalf("preflight failure lost its candidate or reason: %+v", view)
 	}
-	public := publicUpdateView(view, i18n.En)
+	public := updateprogram.PublicUpdateView(view, i18n.En)
 	if public.CanUpdate || public.Why != su(i18n.En, "upgrade_checks_blocked") || public.Error != public.Why {
 		t.Fatalf("redacted status lost the candidate block: %+v", public)
 	}
@@ -402,7 +404,7 @@ func TestCandidateBlockIsDistinctFromMissingUpdateSource(t *testing.T) {
 	if v := u.viewIn(i18n.En); !v.CanUpdate || v.Why != "" {
 		t.Fatalf("normal candidate cannot be installed: %+v", v)
 	}
-	u.setPreflightLocked(r, newPreflightResult([]proto.HubUpgradeCheck{{
+	u.setPreflightLocked(r, updateprogram.NewPreflightResult([]proto.HubUpgradeCheck{{
 		Category: proto.HubUpgradeCategoryDb, Severity: proto.HubUpgradeSeverityBlocking,
 		Code: proto.HubUpgradeCodeDatabaseIncompatible, NextStep: proto.HubUpgradeNextStepReviewUpdate,
 	}}))
@@ -441,5 +443,37 @@ func TestMigrationContractFindingsBlocksDestructiveDDL(t *testing.T) {
 	okChecks, err := migrationContractFindings(db.CheckEmbeddedMigrations)
 	if err != nil || len(okChecks) != 0 {
 		t.Fatalf("embedded migrations failed contract preflight: checks=%+v err=%v", okChecks, err)
+	}
+}
+
+func TestPublishedHubPreflightMustAttestDatabaseWindows(t *testing.T) {
+	h := newTestHub(t)
+	releaseAdmissionDatabases(t, h, db.MigrationTrack{})
+	h.cfg.Assistant.External = true
+	path := filepath.Join(t.TempDir(), "candidate")
+	// The response is valid except for the missing write-window attestation.
+	const script = `#!/bin/sh
+read -r request || :
+case "$request" in *'"database_generations":{"hub":1}'*) ;; *) exit 2 ;; esac
+printf '%s\n' '{"format":1,"checks":[]}'
+`
+	if err := os.WriteFile(path, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	declaration, err := installupgrade.PublishedHubPolicy()
+	if err != nil {
+		t.Fatal(err)
+	}
+	candidate := &update.Published{Manifest: &update.Manifest{Build: 202611021700, HubPreflight: declaration}}
+	result := h.upd.candidatePreflight(t.Context(), candidate, path)
+	if !result.Plan().Empty() || result.Problem() != "upgrade_check_unavailable" || len(result.Checks()) != 1 || result.Checks()[0].Code != proto.HubUpgradeCodeCheckRequired {
+		t.Fatalf("baseline release bypassed candidate verification: %+v", result)
+	}
+	verified := strings.Replace(script, `"checks":[]`, `"checks":[],"checked_database_writes":true`, 1)
+	if err := os.WriteFile(path, []byte(verified), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if result := h.upd.candidatePreflight(t.Context(), candidate, path); !result.Plan().Empty() || len(result.Checks()) != 0 || result.Problem() != "" {
+		t.Fatalf("candidate proof at generation one: %+v", result)
 	}
 }

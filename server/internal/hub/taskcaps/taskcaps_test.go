@@ -12,7 +12,8 @@ func fullCapabilities() []string {
 		assistantwire.CapabilityTaskContracts, assistantwire.CapabilityTaskReadRoutes,
 		assistantwire.CapabilityTaskWriteRoutes, assistantwire.CapabilityTaskInbox,
 		assistantwire.CapabilityTaskDecisionLater, assistantwire.CapabilityTaskSearch,
-		assistantwire.CapabilityTaskSummaryV2, assistantwire.CapabilityTaskRounds,
+		assistantwire.CapabilityTaskSummaryV2, assistantwire.CapabilityTaskConversationFilter,
+		assistantwire.CapabilityTaskRounds,
 		assistantwire.CapabilityTaskWriteAckV2,
 	}
 }
@@ -20,13 +21,13 @@ func fullCapabilities() []string {
 func TestPresencePredicates(t *testing.T) {
 	all := Of(true, fullCapabilities())
 	if !all.Contracts() || !all.Writes() || !all.Inbox() || !all.DecisionLater() || !all.Search() ||
-		!all.SummaryV2() || !all.Rounds() || !all.WriteAckV2() {
+		!all.SummaryV2() || !all.ConversationFilter() || !all.Rounds() || !all.WriteAckV2() {
 		t.Fatalf("the full capability set must offer every predicate: %+v", all)
 	}
 
 	var none Presence
 	if none.Contracts() || none.Writes() || none.Inbox() || none.DecisionLater() || none.Search() ||
-		none.SummaryV2() || none.Rounds() || none.WriteAckV2() {
+		none.SummaryV2() || none.ConversationFilter() || none.Rounds() || none.WriteAckV2() {
 		t.Fatal("the zero presence offers no task capability")
 	}
 
@@ -69,62 +70,63 @@ func TestAggregateFollowsEveryManager(t *testing.T) {
 		assistantwire.CapabilityTaskWriteRoutes, assistantwire.CapabilityTaskSearch,
 	})
 
-	contracts, writes, search, summaryV2, rounds, writeAckV2 := Aggregate([]Presence{full, full})
-	if !contracts || !writes || !search || !summaryV2 || !rounds || !writeAckV2 {
-		t.Fatalf("all-full aggregate = %v %v %v %v %v %v, want every flag",
-			contracts, writes, search, summaryV2, rounds, writeAckV2)
+	contracts, writes, search, summaryV2, conversationFilter, rounds, writeAckV2 := Aggregate([]Presence{full, full})
+	if !contracts || !writes || !search || !summaryV2 || !conversationFilter || !rounds || !writeAckV2 {
+		t.Fatalf("all-full aggregate = %v %v %v %v %v %v %v, want every flag",
+			contracts, writes, search, summaryV2, conversationFilter, rounds, writeAckV2)
 	}
 
 	// One manager without the contract suppresses the whole negotiated list.
-	if contracts, _, _, _, _, _ := Aggregate([]Presence{full, noContract}); contracts {
+	if contracts, _, _, _, _, _, _ := Aggregate([]Presence{full, noContract}); contracts {
 		t.Fatal("contracts true while a manager lacks the contract")
 	}
 
 	// One older manager drops only the summary_v2, rounds and write_ack_v2 flags, keeping the shared older flags.
-	contracts, writes, search, summaryV2, rounds, writeAckV2 = Aggregate([]Presence{full, older})
-	if !contracts || !writes || !search || summaryV2 || rounds || writeAckV2 {
-		t.Fatalf("aggregate with an older manager = contracts %v writes %v search %v summaryV2 %v rounds %v writeAckV2 %v",
-			contracts, writes, search, summaryV2, rounds, writeAckV2)
+	contracts, writes, search, summaryV2, conversationFilter, rounds, writeAckV2 = Aggregate([]Presence{full, older})
+	if !contracts || !writes || !search || summaryV2 || conversationFilter || rounds || writeAckV2 {
+		t.Fatalf("aggregate with an older manager = contracts %v writes %v search %v summaryV2 %v conversation %v rounds %v writeAckV2 %v",
+			contracts, writes, search, summaryV2, conversationFilter, rounds, writeAckV2)
 	}
 
 	// One manager without search drops search but keeps summary_v2, rounds and write_ack_v2.
 	searchMissing := Of(true, []string{
 		assistantwire.CapabilityTaskContracts, assistantwire.CapabilityTaskReadRoutes,
 		assistantwire.CapabilityTaskWriteRoutes, assistantwire.CapabilityTaskSummaryV2,
-		assistantwire.CapabilityTaskRounds, assistantwire.CapabilityTaskWriteAckV2,
+		assistantwire.CapabilityTaskConversationFilter, assistantwire.CapabilityTaskRounds, assistantwire.CapabilityTaskWriteAckV2,
 	})
-	contracts, writes, search, summaryV2, rounds, writeAckV2 = Aggregate([]Presence{full, searchMissing})
-	if !contracts || !writes || search || !summaryV2 || !rounds || !writeAckV2 {
-		t.Fatalf("aggregate without search = contracts %v writes %v search %v summaryV2 %v rounds %v writeAckV2 %v",
-			contracts, writes, search, summaryV2, rounds, writeAckV2)
+	contracts, writes, search, summaryV2, conversationFilter, rounds, writeAckV2 = Aggregate([]Presence{full, searchMissing})
+	if !contracts || !writes || search || !summaryV2 || !conversationFilter || !rounds || !writeAckV2 {
+		t.Fatalf("aggregate without search = contracts %v writes %v search %v summaryV2 %v conversation %v rounds %v writeAckV2 %v",
+			contracts, writes, search, summaryV2, conversationFilter, rounds, writeAckV2)
 	}
 
 	// One manager without rounds drops only rounds while summary_v2 and write_ack_v2 stay.
 	roundsMissing := Of(true, []string{
 		assistantwire.CapabilityTaskContracts, assistantwire.CapabilityTaskReadRoutes,
 		assistantwire.CapabilityTaskWriteRoutes, assistantwire.CapabilityTaskSearch,
-		assistantwire.CapabilityTaskSummaryV2, assistantwire.CapabilityTaskWriteAckV2,
+		assistantwire.CapabilityTaskSummaryV2, assistantwire.CapabilityTaskConversationFilter, assistantwire.CapabilityTaskWriteAckV2,
 	})
-	contracts, writes, search, summaryV2, rounds, writeAckV2 = Aggregate([]Presence{full, roundsMissing})
+	contracts, writes, search, summaryV2, conversationFilter, rounds, writeAckV2 = Aggregate([]Presence{full, roundsMissing})
 	if !contracts || !writes || !search || !summaryV2 || rounds || !writeAckV2 {
-		t.Fatalf("aggregate without rounds = contracts %v writes %v search %v summaryV2 %v rounds %v writeAckV2 %v",
-			contracts, writes, search, summaryV2, rounds, writeAckV2)
+		t.Fatalf("aggregate without rounds = contracts %v writes %v search %v summaryV2 %v conversation %v rounds %v writeAckV2 %v",
+			contracts, writes, search, summaryV2, conversationFilter, rounds, writeAckV2)
 	}
 
 	// One manager without the v2 write ack drops only that flag while rounds and summary_v2 stay.
 	ackMissing := Of(true, []string{
 		assistantwire.CapabilityTaskContracts, assistantwire.CapabilityTaskReadRoutes,
 		assistantwire.CapabilityTaskWriteRoutes, assistantwire.CapabilityTaskSearch,
-		assistantwire.CapabilityTaskSummaryV2, assistantwire.CapabilityTaskRounds,
+		assistantwire.CapabilityTaskSummaryV2, assistantwire.CapabilityTaskConversationFilter,
+		assistantwire.CapabilityTaskRounds,
 	})
-	contracts, writes, search, summaryV2, rounds, writeAckV2 = Aggregate([]Presence{full, ackMissing})
+	contracts, writes, search, summaryV2, conversationFilter, rounds, writeAckV2 = Aggregate([]Presence{full, ackMissing})
 	if !contracts || !writes || !search || !summaryV2 || !rounds || writeAckV2 {
-		t.Fatalf("aggregate without write-ack v2 = contracts %v writes %v search %v summaryV2 %v rounds %v writeAckV2 %v",
-			contracts, writes, search, summaryV2, rounds, writeAckV2)
+		t.Fatalf("aggregate without write-ack v2 = contracts %v writes %v search %v summaryV2 %v conversation %v rounds %v writeAckV2 %v",
+			contracts, writes, search, summaryV2, conversationFilter, rounds, writeAckV2)
 	}
 
 	// An empty roster has no participants, so the contract is not published.
-	if contracts, _, _, _, _, _ := Aggregate(nil); contracts {
+	if contracts, _, _, _, _, _, _ := Aggregate(nil); contracts {
 		t.Fatal("aggregate of an empty roster must not publish the contract")
 	}
 }
@@ -136,6 +138,7 @@ func TestFeaturesOrdersAndGates(t *testing.T) {
 		assistantwire.CapabilityTaskWriteRoutes,
 		assistantwire.CapabilityTaskSearch,
 		assistantwire.CapabilityTaskSummaryV2,
+		assistantwire.CapabilityTaskConversationFilter,
 		assistantwire.CapabilityTaskRounds,
 		assistantwire.CapabilityTaskWriteAckV2,
 	}

@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/agentexec/codex/codexdesktop"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdesktop"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
-	"github.com/nwverse/persona/server/internal/sessionexec"
+	"github.com/nwverse/persona/server/internal/node/sessionexec"
 )
 
 // A Codex App chat's rollout, with lines appended as the App writes them.

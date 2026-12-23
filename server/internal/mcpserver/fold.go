@@ -288,6 +288,28 @@ func directToolEntries(tools []map[string]any) []toolfold.Entry {
 	return entries
 }
 
+// withCallableCore returns st with this session's fold-callable core tools added as search entries, or st itself
+// when it holds none. persona_tool_call accepts the supervising supplement's core tools (toolfold.FoldCallableCore),
+// and the prompts send a model that cannot see a tool to search for it by name, so a named or query search finds
+// them too, with the schema tools/list advertises. Only tools this session's snapshot carries as core are added; the
+// group index (no names, no query) is unchanged.
+func withCallableCore(st *foldState, tools []map[string]any) *foldState {
+	var extra []map[string]any
+	for _, tool := range tools {
+		name, _ := tool["name"].(string)
+		if !st.core[name] || !toolfold.FoldCallableCore(name) {
+			continue
+		}
+		if _, folded := st.byName[name]; !folded {
+			extra = append(extra, tool)
+		}
+	}
+	if len(extra) == 0 {
+		return st
+	}
+	return newFoldState(append(slices.Clip(st.entries), directToolEntries(extra)...), st.core, st.readHints...)
+}
+
 // foldRoute is the outcome of trying the protocol-layer meta-tool dispatch in tools/call.
 type foldRoute struct {
 	matched        bool           // the request name is a fold meta-tool or accepted alias
@@ -351,8 +373,12 @@ func foldSearchRoute(ctx context.Context, rawArgs json.RawMessage, alias bool) f
 		direct := newFoldState(directToolEntries(snap.Tools), nil)
 		return foldRoute{matched: true, answer: renderFoldSearch(direct, in.Query, in.Names, in.Limit, compact)}
 	}
+	searched := st
+	if len(in.Names) > 0 || strings.TrimSpace(in.Query) != "" {
+		searched = withCallableCore(st, snap.Tools)
+	}
 	render := func(promoted []string) map[string]any {
-		result := renderFoldSearchWithPromotion(st, in.Query, in.Names, in.Limit, compact, promoted)
+		result := renderFoldSearchWithPromotion(searched, in.Query, in.Names, in.Limit, compact, promoted)
 		stageSearch(ctx, result, snap.SOTA != nil)
 		return result
 	}

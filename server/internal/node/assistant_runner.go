@@ -20,10 +20,10 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/node/sessionexec"
 	"github.com/nwverse/persona/server/internal/noderunner"
 	"github.com/nwverse/persona/server/internal/noderunner/runnerproto"
 	"github.com/nwverse/persona/server/internal/proto"
-	"github.com/nwverse/persona/server/internal/sessionexec"
 	"github.com/nwverse/persona/server/internal/sessionhost"
 	"github.com/nwverse/persona/server/internal/sessionhost/handover"
 )
@@ -563,7 +563,7 @@ func (p *assistantProc) registered() bool {
 func (p *assistantProc) snapshot(cursor uint64, gp runnerLeases) runnerRecord {
 	r := p.runner
 	rec := runnerRecord{Conv: p.id, RunnerPID: r.meta.PID, RunnerStart: r.meta.StartTime, LastSeq: cursor, Launcher: p.launcher, Cwd: p.cwd,
-		Born: p.born.UTC(), PersonaMCPOnly: p.personaMCPOnly, CodexRoutine: p.codexRoutine, Categories: p.categories.value, CategoriesSet: p.categories.known, Guest: p.guest,
+		Born: p.born.UTC(), PersonaMCPOnly: p.personaMCPOnly, CodexRoutine: p.codexRoutine, Categories: p.categories.value, CategoriesSet: p.categories.known, Guest: p.guest, Visitor: p.visitor,
 		WritePolicy: p.writeLaunchPolicy, Origin: p.origin, Endpoint: p.endpoint, TUI: p.tui, CacheBase: r.ends.CacheBase, Gate: r.ends.GateBase != ""}
 	p.mu.Lock()
 	rec.LastActive, rec.ParentTextAt = p.lastActive.UTC(), p.parentTextAt.UTC()
@@ -786,7 +786,7 @@ func (claudeRunner) restore(ctx context.Context, n *Node, entry sessionhost.Host
 		mode: rec.Mode, effort: rec.Effort, canBypass: rec.CanBypass, model: rec.Model, fingerprint: rec.Fingerprint, procKey: rec.ProcKey,
 		instructions: rec.Instructions, catalogDigest: rec.CatalogDigest, personaMCPOnly: rec.PersonaMCPOnly, categories: sessionCategoriesState{value: rec.Categories, known: rec.CategoriesSet},
 		writeLaunchPolicy: rec.WritePolicy,
-		guest:             rec.Guest, origin: rec.Origin, compactIdleAt: rec.CompactIdleAt, declaredWindow: rec.DeclaredWindow, endpoint: rec.Endpoint, tui: rec.TUI,
+		guest:             rec.Guest, visitor: rec.Visitor, origin: rec.Origin, compactIdleAt: rec.CompactIdleAt, declaredWindow: rec.DeclaredWindow, endpoint: rec.Endpoint, tui: rec.TUI,
 		busy: rec.Busy, finalMessage: rec.FinalMessage, context: rec.Context, tasks: slices.Clone(rec.Tasks), tasksObserved: rec.TasksObserved,
 		claudeVersion: rec.ClaudeVersion, replyModel: rec.ReplyModel, initSeen: rec.InitSeen, lifecycle: rec.Lifecycle,
 		pidStart: meta.ChildStartTime}
@@ -797,7 +797,7 @@ func (claudeRunner) restore(ctx context.Context, n *Node, entry sessionhost.Host
 	p.started() // its CLI started long ago, in the earlier process
 	n.bindOwner(p)
 	liveAssistants.Store(p, struct{}{})
-	if cacheProxy != nil {
+	if cacheProxy != nil && !rec.Visitor {
 		n.cacheWarmPool().put(id, cacheProxy, rec.Launcher, rec.Model, n.executionFingerprint(rec.Launcher, modelExecution{}))
 	}
 	go watchAssistantStderr(log.New(io.Discard, "", 0), p, runner.stderr)

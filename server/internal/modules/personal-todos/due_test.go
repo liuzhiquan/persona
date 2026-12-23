@@ -15,6 +15,10 @@ import (
 	"github.com/nwverse/persona/server/internal/modapi"
 )
 
+func dueGroups(items []modapi.PersonalTodo, now time.Time, loc *time.Location) assistantwire.TodoBoardDue {
+	return modapi.PersonalTodoDueGroups(items, now, loc)
+}
+
 // dueCase is one of spec/fixtures/due-groups/cases.json, the cases the To-dos board's buckets pass too
 // (assistant/todo/duegroups): the same items at the same moment land in the same bucket in both.
 type dueCase struct {

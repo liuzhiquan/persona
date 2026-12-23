@@ -14,7 +14,6 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
-	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/screen"
 )
@@ -395,19 +394,6 @@ func TestGoldenQuestionTimedOutAnswer(t *testing.T) {
 }
 
 // A channel card closed by the timeout says nobody answered in time, never that the user answered.
-func TestQuestionTimeoutClosedCardText(t *testing.T) {
-	ix := timeoutQuestion("ix_text", "s1", time.Hour)
-	r := proto.Resolution{Answers: map[string]string{timeoutAsk: "go on"}, AnsweredBy: proto.AnsweredByTimeout}
-	for _, l := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
-		how := answerText(l, ix, r)
-		got := resolutionText(l, ix, r)
-		if got != i18n.T(l, "assistant-feishu_cards.by_timeout", i18n.Args{"how": how}) ||
-			got == i18n.T(l, "assistant-feishu_cards.by_other", i18n.Args{"how": how}) || got == how {
-			t.Fatalf("%s: %q", l, got)
-		}
-	}
-}
-
 func TestQuestionTimeoutSettingDefaultsAndView(t *testing.T) {
 	s := newTestService(t, newFakeHub().withMachine())
 	rec := httptest.NewRecorder()

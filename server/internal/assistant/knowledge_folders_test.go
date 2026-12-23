@@ -11,6 +11,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
+	"github.com/nwverse/persona/server/internal/assistant/ownconfig"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -54,7 +55,7 @@ func TestRemoteKnowledgeTools(t *testing.T) {
 	if err := os.WriteFile(configFile, []byte(`{"kb":{"remote_folders":[{"name":"notes","machine":"notes-node","path":"~/notes","exclude_dirs":["private"]}]}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := readOwnConfig(configFile)
+	cfg, err := ownconfig.Read(configFile, maxSupervisionBatchMinutes)
 	if err != nil {
 		t.Fatal(err)
 	}

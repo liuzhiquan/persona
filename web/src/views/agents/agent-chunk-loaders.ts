@@ -1,44 +1,8 @@
 // Shared lazy chunk loaders for Highlights and By-repo agent views so test overrides and LocalAgentsTab
 // share the same state without forcing Sidebar to import LocalAgentsTab eagerly on the first screen.
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
-import { onCredentialChange } from "../../lib/api";
+import { useCallback, useEffect, useState } from "react";
 import { reportBoundary } from "../../lib/error-hook";
-import { useStore } from "../../lib/store";
 import { isChunkError, reloadForStaleChunk } from "../PageBoundary";
-
-let highlightsUnsupported = false;
-const highlightsSupportListeners = new Set<() => void>();
-const readHighlightsUnsupported = () => highlightsUnsupported;
-const subHighlightsUnsupported = (f: () => void) => {
-  highlightsSupportListeners.add(f);
-  return () => {
-    highlightsSupportListeners.delete(f);
-  };
-};
-
-export function markHighlightsUnsupported() {
-  if (highlightsUnsupported) return;
-  highlightsUnsupported = true;
-  highlightsSupportListeners.forEach((f) => f());
-}
-
-onCredentialChange(() => {
-  if (!highlightsUnsupported) return;
-  highlightsUnsupported = false;
-  highlightsSupportListeners.forEach((f) => f());
-});
-
-/** Tests: clear any cached 404 fallback state for the Highlights endpoint. */
-export function resetHighlightsUnsupportedForTest() {
-  highlightsUnsupported = false;
-  highlightsSupportListeners.forEach((f) => f());
-}
-
-export function useHighlightsEnabled(): boolean {
-  const on = useStore((s) => s.assistant?.agents_highlights === true);
-  const unsupported = useSyncExternalStore(subHighlightsUnsupported, readHighlightsUnsupported, () => false);
-  return on && !unsupported;
-}
 
 type HighlightsMod = typeof import("./HighlightsList");
 let highlightsLoader: () => Promise<HighlightsMod> = () => import("./HighlightsList");

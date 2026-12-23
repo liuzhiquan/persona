@@ -2461,6 +2461,18 @@ nonisolated struct Session: Codable, Identifiable, Hashable, Sendable {
         if family == .codex { return DriverDescriptorBuiltins.displayName(for: family) ?? "Codex" }
         if family == .traex { return DriverDescriptorBuiltins.displayName(for: family) ?? Self.traeCLIName }
         if family == .claude { return "Claude" }
+        if family == .agy {
+            if let hint = agentLabelHint?.trimmingCharacters(in: .whitespacesAndNewlines), !hint.isEmpty {
+                return hint
+            }
+            return DriverDescriptorBuiltins.displayName(for: family) ?? "Antigravity"
+        }
+        if agent?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "antigravity-desktop" {
+            if let hint = agentLabelHint?.trimmingCharacters(in: .whitespacesAndNewlines), !hint.isEmpty {
+                return hint
+            }
+            return "Antigravity Desktop"
+        }
         let namesOnlyEngine = Self.namesOnlyEngine(agent: agent, label: agentLabelHint)
         if let launcher, !launcher.isEmpty {
             if Self.providerEngines.contains(agent?.lowercased() ?? ""),

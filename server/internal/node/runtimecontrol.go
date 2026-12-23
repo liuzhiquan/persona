@@ -221,6 +221,7 @@ type runtimeStartParams struct {
 	// Companions ignore the field; only an answer that actually says Starting is activated again.
 	DeferMCP        bool `json:"defer_mcp"`
 	EnforceReadonly bool `json:"enforce_readonly,omitempty"`
+	Visitor         bool // manager-vouched private-DM visitor session
 	Shell           bool // Launcher is a login shell's launcher: the runtime picks its own of that name (no caps.same_kind)
 	OpenElsewhere   bool // a running claude has Resume open: only a runtime running it may take it
 }

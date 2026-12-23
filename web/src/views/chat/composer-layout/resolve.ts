@@ -16,20 +16,28 @@ import { attachmentsMenuPlacementBinding, composerTrailingPlacementBinding, fixe
 const meter = "core/composer.context-meter";
 const trigger = "core/composer.open-attachments";
 const permission = "core/composer.permission-mode";
+const model = "core/composer.model";
+export const COMPOSER_VOICE_CALL = "module/voice/call" as const;
+const leftSlot = "in-composer-left" as const;
+const rightSlot = "in-composer-right" as const;
+const bottomSlot = "bottom-bar" as const;
 const statusIds: readonly ComposerEntryID[] = [COMPOSER_STATUS_SOURCE, COMPOSER_STATUS_WORKSPACE, COMPOSER_STATUS_QUOTA];
 const adoptedOrder = [...statusIds, ...COMPOSER_ACTIONS_ENTRY_IDS];
 const originalOrder = [COMPOSER_STATUS_WORKSPACE, ...COMPOSER_ACTIONS_ENTRY_IDS, COMPOSER_STATUS_SOURCE, COMPOSER_STATUS_QUOTA] as const;
 
-export type ComposerEntryID = ComposerActionEntryID | ComposerStatusBarEntryID;
+export type ComposerEntryID = ComposerActionEntryID | ComposerStatusBarEntryID | typeof COMPOSER_VOICE_CALL;
+export type ComposerSlot = typeof leftSlot | typeof rightSlot | typeof bottomSlot;
 export type ComposerScene = "agent" | "assistant" | "standalone";
 export type ComposerEntry = {
   id: ComposerEntryID;
-  slot: "in-composer" | "bottom-bar";
+  slot: ComposerSlot;
   variant?: string;
   visibility: UIPlacementVisibility;
 };
 
 export interface ComposerLayoutPlan {
+  inComposerLeft: readonly ComposerEntry[];
+  inComposerRight: readonly ComposerEntry[];
   inComposer: readonly ComposerEntry[];
   bottomBar: readonly ComposerEntry[];
   overflow: readonly ComposerEntry[];
@@ -52,6 +60,13 @@ export function isStatusControl(id: ComposerEntryID) {
   return id === meter || statusIds.includes(id);
 }
 
+export function normalizeComposerSlot(id: string, slot?: string): ComposerSlot {
+  if (slot === leftSlot || slot === rightSlot || slot === bottomSlot) return slot;
+  return slot !== "in-composer" && isStatusControl(id as ComposerEntryID)
+    ? bottomSlot
+    : id === trigger || id === permission ? leftSlot : rightSlot;
+}
+
 export function meterVariant(value?: string) {
   return value === "ring" || value === "percent" ? value : "bar";
 }
@@ -62,49 +77,60 @@ export function resolveComposerLayout(snapshot: PublicPlacements | undefined, fa
 
 // Only optional tools participate. Input, delivery, interruption and recovery belong to the host.
 export function planComposerBuckets(buckets: readonly ShellProjection[], scene: ComposerScene, unified: boolean): ComposerLayoutPlan {
-  const actions = buckets.find((bucket) => bucket.region_id === COMPOSER_ACTIONS_REGION);
-  const status = buckets.find((bucket) => bucket.region_id === COMPOSER_STATUS_BAR_REGION);
+  const bucketOf = (id: string) => buckets.find((b) => b.region_id === id);
+  const actions = bucketOf(COMPOSER_ACTIONS_REGION);
+  const status = bucketOf(COMPOSER_STATUS_BAR_REGION);
+  const trailing = bucketOf(composerTrailingPlacementBinding.region);
   const accepted = new Map<string, NonNullable<ShellProjection["entries"]>[number]>();
-  for (const bucket of [status, actions]) {
+  for (const bucket of [status, actions, trailing]) {
     for (const entry of bucket?.entries ?? []) {
-      if (entry.binding?.hosts.includes("web") && entry.visibility) {
-        accepted.set(entry.id, entry);
-      }
+      if (entry.binding?.hosts.includes("web") && entry.visibility) accepted.set(entry.id, entry);
     }
   }
   const adoptedStatus = scene === "assistant" || statusIds.some((id) => accepted.has(id));
   const order = orderPlacementGroup(adoptedStatus ? adoptedOrder : originalOrder, accepted);
   const visibility = { ...COMPOSER_ACTIONS_DEFAULTS } as Record<ComposerEntryID, UIPlacementVisibility>;
   const variants: Partial<Record<ComposerEntryID, string>> = {};
+  const inComposerLeft: ComposerEntry[] = [];
+  const inComposerRight: ComposerEntry[] = [];
   const inComposer: ComposerEntry[] = [];
   const bottomBar: ComposerEntry[] = [];
   const overflow: ComposerEntry[] = [];
   const hidden: ComposerEntry[] = [];
-  let remaining = actions?.limit ?? Infinity;
-  for (const id of order) {
+  const limits = [actions?.limit ?? Infinity, status?.limit ?? Infinity, trailing?.limit ?? Infinity];
+  for (const id of [...order, COMPOSER_VOICE_CALL] as readonly ComposerEntryID[]) {
+    const isCall = id === COMPOSER_VOICE_CALL;
     const entry = accepted.get(id);
     const historicalStatus = statusIds.includes(id);
-    const statusControl = historicalStatus || id === meter;
     let mode = entry?.visibility ?? visibility[id] ?? "pinned";
     if (historicalStatus && !unified && mode === "more") mode = "pinned";
-    if (!historicalStatus && mode === "pinned" && remaining-- <= 0) mode = "more";
+    // Skip assistant-hidden status entries before spending the shared exposed limit.
+    if (scene === "assistant" && (id === COMPOSER_STATUS_WORKSPACE || id === COMPOSER_STATUS_QUOTA)) {
+      visibility[id] = mode;
+      continue;
+    }
+    if (mode === "pinned" && limits[isCall ? 2 : unified ? 0 : +historicalStatus]-- <= 0) mode = "more";
     visibility[id] = mode;
-    if (scene === "assistant" && (id === COMPOSER_STATUS_WORKSPACE || id === COMPOSER_STATUS_QUOTA)) continue;
-    const movable = statusControl || id === permission || id === "core/composer.model";
-    const requested: string | undefined = unified && movable && scene !== "standalone" ? entry?.slot : undefined;
-    const slot = requested === "bottom-bar" || requested === "in-composer" ? requested
-      : statusControl ? "bottom-bar" : "in-composer";
+    const slot = normalizeComposerSlot(id, unified && scene !== "standalone" ? entry?.slot : undefined);
     if (unified && entry?.variant) variants[id] = entry.variant;
     const resolved: ComposerEntry = { id, visibility: mode, slot, variant: variants[id] };
-    if (mode === "hidden") hidden.push(resolved);
-    else if (mode === "more") {
+    if (mode === "hidden") {
+      if (!isCall || entry) hidden.push(resolved);
+    } else if (mode === "more") {
       if (id !== trigger) overflow.push(resolved);
-    } else if (slot === "bottom-bar") bottomBar.push(resolved);
-    else inComposer.push(resolved);
+    } else if (slot === bottomSlot) bottomBar.push(resolved);
+    else {
+      if (!isCall) inComposer.push(resolved);
+      if (slot === leftSlot) inComposerLeft.push(resolved);
+      else if (isCall) {
+        const i = inComposerRight.findIndex((e) => e.id === model);
+        inComposerRight.splice(i >= 0 ? i + 1 : inComposerRight.length, 0, resolved);
+      } else inComposerRight.push(resolved);
+    }
   }
   const needsOverflowTrigger = visibility[trigger] === "pinned" || overflow.some(({ id }) => visibility[trigger] === "more" || !isMenuAction(id));
   return {
-    inComposer, bottomBar, overflow, hidden, needsOverflowTrigger,
+    inComposerLeft, inComposerRight, inComposer, bottomBar, overflow, hidden, needsOverflowTrigger,
     leadingPermission: visibility[permission] === "pinned" && (!unified || scene === "standalone" || !accepted.get(permission)?.slot),
     // Adopting only a new hidden action must not reorder the existing resource groups.
     live: COMPOSER_ACTIONS_ENTRY_IDS.some((id) => accepted.has(id) && COMPOSER_ACTIONS_DEFAULTS[id] !== "hidden"),

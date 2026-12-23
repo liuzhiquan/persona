@@ -115,7 +115,7 @@ func TestLiveReviewCall(t *testing.T) {
 // another device asked to end, so the device each is on hangs up (livecalls' own tests hold which ends it asks for).
 func TestLiveCallsMessageNamesTheEndedCalls(t *testing.T) {
 	ct, h := newLiveTest(t)
-	livecallsHost{ct.s, ct.s, ct.s}.BroadcastLiveCalls(context.Background(), "voice-a1")
+	ct.s.broadcastLiveCalls(context.Background(), "voice-a1")
 	if told := liveCallsTold(h); len(told) != 1 || !slices.Equal(told[0].End, []assistantwire.LiveCallID{"voice-a1"}) {
 		t.Fatalf("live_calls told %+v, want one naming voice-a1", told)
 	}

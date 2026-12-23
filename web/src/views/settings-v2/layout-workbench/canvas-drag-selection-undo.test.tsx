@@ -480,7 +480,7 @@ describe("Phase 12-2/3/6 Web Studio UI integration", () => {
     await flush();
 
     const canvas = host.querySelector<HTMLElement>('[data-testid="uil-canvas"]')!;
-    const inComposerZone = host.querySelector<HTMLElement>('[data-composer-slot="in-composer"]')!;
+    const inComposerZone = host.querySelector<HTMLElement>('[data-composer-slot="in-composer-right"]')!;
     const bottomZone = host.querySelector<HTMLElement>('[data-composer-slot="bottom-bar"]')!;
     const meterWrap = bottomZone.querySelector<HTMLElement>('[data-canvas-draggable="true"][data-composer-drop-item="core/composer.context-meter"]')!;
     const modelWrap = inComposerZone.querySelector<HTMLElement>('[data-canvas-draggable="true"][data-composer-drop-item="core/composer.model"]')!;
@@ -613,7 +613,7 @@ describe("Phase 12-2/3/6 Web Studio UI integration", () => {
 
     // Click ContextMeter on canvas -> ControlFloatBar shows non-drag Move Left / Move Right step buttons.
     const movedMeter = host.querySelector<HTMLElement>(
-      '[data-composer-slot="in-composer"] [data-composer-drop-item="core/composer.context-meter"]',
+      '[data-composer-slot="in-composer-right"] [data-composer-drop-item="core/composer.context-meter"]',
     )!;
     await act(async () => movedMeter.click());
     await flush();
@@ -705,7 +705,10 @@ describe("Phase 12-2/3/6 Web Studio UI integration", () => {
     await act(async () => root.render(<InterfaceLayoutPage />));
     await flush();
 
-    // 1. Open History popover: verify v2 owner badge + 4 independent source checkboxes (public & private checked by default, sidebar & overview opt-in).
+    // 1. Open History popover via Tools menu: verify v2 owner badge + 4 independent source checkboxes (public & private checked by default, sidebar & overview opt-in).
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="uil-tools-trigger"]')!.click();
+    });
     await act(async () => {
       host.querySelector<HTMLButtonElement>('[data-testid="uil-history-trigger"]')!.click();
     });
@@ -759,6 +762,15 @@ describe("Phase 12-2/3/6 Web Studio UI integration", () => {
     });
     await act(async () => root.render(<InterfaceLayoutPage />));
     await flush();
+    // Close any open popover (HistoryPopover stayed open during step 3) before opening Tools menu.
+    if (host.querySelector('[data-testid="uil-history-popover"]')) {
+      await act(async () => {
+        host.querySelector<HTMLButtonElement>('[data-testid="uil-tools-trigger"]')!.click();
+      });
+    }
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="uil-tools-trigger"]')!.click();
+    });
     await act(async () => {
       host.querySelector<HTMLButtonElement>('[data-testid="uil-copy-scope-trigger"]')!.click();
     });
@@ -794,7 +806,7 @@ describe("Phase 12-2/3/6 Web Studio UI integration", () => {
     await flush();
 
     const canvas = host.querySelector<HTMLElement>('[data-testid="uil-canvas"]')!;
-    const inComposerZone = host.querySelector<HTMLElement>('[data-composer-slot="in-composer"]')!;
+    const inComposerZone = host.querySelector<HTMLElement>('[data-composer-slot="in-composer-right"]')!;
     const bottomZone = host.querySelector<HTMLElement>('[data-composer-slot="bottom-bar"]')!;
     const meterWrap = bottomZone.querySelector<HTMLElement>('[data-composer-drop-item="core/composer.context-meter"]')!;
 
@@ -826,6 +838,9 @@ describe("Phase 12-2/3/6 Web Studio UI integration", () => {
       overviewPrefs: [],
     });
     layoutHistoryStore.captureBeforeAction(WEB_REGULAR, defaultPayload, "before_restore");
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="uil-tools-trigger"]')!.click();
+    });
     await act(async () => {
       host.querySelector<HTMLButtonElement>('[data-testid="uil-history-trigger"]')!.click();
     });

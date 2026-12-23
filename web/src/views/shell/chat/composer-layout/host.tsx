@@ -5,6 +5,7 @@ import { resolveComposerLayout, type ComposerEntry, type ComposerLayoutPlan, typ
 
 export const ComposerLayout = createContext<ComposerLayoutPlan | null>(null);
 export const ComposerStatus = createContext<(entry: ComposerEntry) => ReactNode>(() => null);
+export const ComposerBottomActionSlot = createContext<[HTMLElement | null, (el: HTMLElement | null) => void] | null>(null);
 
 export function StatusControl({ entry }: { entry: ComposerEntry }) {
   return useContext(ComposerStatus)(entry);

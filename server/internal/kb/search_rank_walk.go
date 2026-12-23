@@ -2,6 +2,7 @@ package kb
 
 import (
 	"cmp"
+	"context"
 	"runtime"
 	"slices"
 	"strings"
@@ -11,21 +12,38 @@ import (
 // paths. Probe siblings together, sharing the regular walk's stat cache.
 // Unlike the legacy walk it need not preserve a depth-first result order.
 func (e *Engine) rankedFiles(kind string, messages bool) searchOrder {
+	return e.rankedFilesContext(context.Background(), kind, messages)
+}
+
+// rankedFilesContext is rankedFiles with cancellation between directory probes. The shared walk lock is held only
+// by this walk; a canceled probe releases it at the current depth instead of finishing the whole tree.
+func (e *Engine) rankedFilesContext(ctx context.Context, kind string, messages bool) searchOrder {
+	var o searchOrder
 	c := &e.find
-	c.walkMu.Lock()
+	if !lockMutexContext(ctx, &c.walkMu) {
+		return o
+	}
 	defer c.walkMu.Unlock()
 	c.walkGen++
 	workers := min(8, runtime.GOMAXPROCS(0))
-	var o searchOrder
 	dirs := []*dirEnt{{}}
 	for depth := 0; len(dirs) > 0; depth++ {
+		if ctx.Err() != nil {
+			return o
+		}
 		listings := make([]*dirListing, len(dirs))
 		paths := make([]string, len(dirs))
 		each(len(dirs), workers, func(i int) {
+			if ctx.Err() != nil {
+				return
+			}
 			d := dirs[i]
 			paths[i] = d.fullPath(e.Store.Dir)
 			listings[i] = c.probeDir(paths[i], d.rel)
 		})
+		if ctx.Err() != nil {
+			return o
+		}
 		var next []*dirEnt
 		for i, l := range listings {
 			if c.keepDir(paths[i], l) {

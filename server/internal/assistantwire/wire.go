@@ -99,6 +99,10 @@ type Hello struct {
 	// handed to the owner on a timeout, a P1 escalation and conclusion / progress cards post nothing. An older hub never
 	// sends it: off. A change of the switch sends manager.updated.
 	QuietPush bool `json:"quiet_push,omitempty"`
+	// UnverifiedP0Held: the hub enforces the notify_user unverified_p0 marker and holds such a push even when its
+	// push grading would push the downgraded P1 level. An older hub ignores the marker and could dispatch it; the
+	// manager then holds the notice locally instead of sending it.
+	UnverifiedP0Held bool `json:"unverified_p0_held,omitempty"`
 	// PushGradingCards is the effective cards section of the hub's push grading configuration for this manager when
 	// QuietPush is on. Nil from an older hub or while push grading is off for the manager.
 	PushGradingCards *PushGradingCards `json:"push_grading_cards,omitempty"`
@@ -450,6 +454,10 @@ type Notification struct {
 	// ScheduledBriefing: the push delivers a scheduled briefing: its first-turn notify_user (with Asked), or the routine's
 	// own NotifyDone (its counts, or the fallback when the run failed). Honoured only from the assistant while grading is on.
 	ScheduledBriefing bool `json:"scheduled_briefing,omitempty"`
+	// UnverifiedP0 marks a model-filled P0 notify_user the server could not verify as an owner-subscribed,
+	// owner-requested (owner_quote) or urgent-call source. The hub hard-holds it even when grading actions would
+	// otherwise push its downgraded P1 level. Older managers omit it and keep the compatibility heuristic.
+	UnverifiedP0 bool `json:"unverified_p0,omitempty"`
 	// Interaction is a NotifyInput push's card.
 	Interaction *proto.Interaction `json:"interaction,omitempty"`
 	// TookMS and LongMS are a NotifyDone push's turn: how long it took, and from how long a turn counts as long (the

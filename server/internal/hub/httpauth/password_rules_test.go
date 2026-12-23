@@ -5,6 +5,8 @@ import (
 	"encoding/base64"
 	"strings"
 	"testing"
+
+	"github.com/nwverse/persona/server/internal/i18n"
 )
 
 // Fixture-free checks for the password sign-in format/digest rules converged from the hub root
@@ -58,5 +60,15 @@ func TestValidPasswordLoginKind(t *testing.T) {
 		if ValidPasswordLoginKind(kind) {
 			t.Errorf("%q must be rejected", kind)
 		}
+	}
+}
+
+func TestAdminPasswordProblemLocalizes(t *testing.T) {
+	err := AdminPasswordProblem("short")
+	if err == nil || err.Error() != "密码至少 8 个字符" && err.Error() != i18n.T("", "hub-admin_auth.password_too_short", i18n.Args{"min": AdminPasswordMin}) {
+		t.Fatalf("default: %v", err)
+	}
+	if got := i18n.Localize(err, i18n.En); got != i18n.T(i18n.En, "hub-admin_auth.password_too_short", i18n.Args{"min": AdminPasswordMin}) || got == err.Error() {
+		t.Fatalf("en: %q", got)
 	}
 }

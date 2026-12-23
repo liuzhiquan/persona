@@ -192,6 +192,7 @@ export class ManagementModel {
   @Trace scheduleTag: string = '';
   @Trace scheduleTagOptions: string[] = [];
   @Trace scheduleRuns: ManagementRow[] = [];
+  @Trace scheduleRunsIncomplete: boolean = false;
   @Trace lastRunReceipt: Record<string, Object> = {};
   @Trace triageUnsupported: boolean = false;
   private generation: number = 0;
@@ -362,7 +363,7 @@ export class ManagementModel {
     this.extensionConfigFields = []; this.extensionSecretFields = []; this.extensionSecretUsers = []; this.extensionHandoffRules = []; this.auth = {}; this.authPrompt = {}; this.authFields = [];
     this.extensionSchemaSupported = true;
     this.connectorPrompt = {}; this.connectorFields = []; this.channelDetail = {}; this.channelRevision = ''; this.channelConflict = undefined; this.pendingChannelPatch = undefined; this.channelPrompt = {}; this.channelFields = [];
-    this.scheduleRuns = []; this.triageUnsupported = false;
+    this.scheduleRuns = []; this.scheduleRunsIncomplete = false; this.triageUnsupported = false;
     try {
       if (page === 'appearance' || page === 'notifications' || page === 'urgent_calls' || page === 'translation' || page === 'privacy' || page === 'diagnostics' || page === 'phone') return;
       if (['models','models_catalog','model_purpose'].includes(page)) {
@@ -434,6 +435,7 @@ export class ManagementModel {
         try {
           const runs = await this.read('/api/v1/assistant/runs', model);
           if (!this.active(model, generation, scope) || this.scheduleForgetEpoch(model, group) !== forgetEpoch) return;
+          this.scheduleRunsIncomplete = Wire.bool(runs, 'incomplete') || Wire.bool(runs, 'schedule_incomplete');
           this.scheduleRuns = extractScheduledRunRecords(runs).map((parsed: ScheduledRunRecord) => {
             const row = new ManagementRow(
               parsed.id,
@@ -444,7 +446,7 @@ export class ManagementModel {
             row.group = group; row.manager = owner; row.forgetEpoch = forgetEpoch; row.scope = scope;
             return row;
           });
-        } catch (_) { if (this.active(model, generation, scope)) this.scheduleRuns = []; }
+        } catch (_) { if (this.active(model, generation, scope)) { this.scheduleRuns = []; this.scheduleRunsIncomplete = true; } }
       } else if (page === 'triage') {
         try {
           const result = await this.read('/api/v1/agents/triage', model);

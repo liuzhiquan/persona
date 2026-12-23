@@ -3,7 +3,9 @@
 import { registerModule, registeredModules } from "../../core/module-host";
 import { loadKBDetailParts } from "../../core/ModuleKBDetail";
 import { recording } from "./module";
+import { optInModules } from "../../test/opt-in-modules";
 
 if (!registeredModules().some((m) => m.id === recording.id)) registerModule(recording);
+optInModules("recording");
 // its code in before a test draws, as it is once the page has opened one recording
 await loadKBDetailParts("recordings");

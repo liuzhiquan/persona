@@ -136,5 +136,15 @@
   "token_create": "前往 GitHub 创建",
   "for_manager": "仅针对助手「{name}」生效（每个助手各自管理独立的扩展）。",
   "newer_incompatible_title": "有更新版本 {version}，当前 Persona 暂不兼容",
-  "newer_incompatible_inline": "新版本 {version} 暂不兼容：{reason}"
+  "newer_incompatible_inline": "新版本 {version} 暂不兼容：{reason}",
+  "starter_pack_badge": "官方推荐",
+  "starter_pack_count_other": "含 {count} 个常用扩展",
+  "starter_pack_desc": "一次装好日常高频使用的官方扩展，安装前可先查看说明与权限。",
+  "starter_pack_preview": "预览并安装",
+  "starter_pack_dismiss": "暂不安装",
+  "pack_member_install": "将安装",
+  "pack_member_upgrade": "将升级 · 保留配置",
+  "pack_member_installed": "已安装 · 保持现状",
+  "pack_member_disabled": "已禁用 · 保持关闭",
+  "pack_preserved_notice": "已安装或已停用的成员将保持当前状态与配置，不会被重置或自动开启。"
 }

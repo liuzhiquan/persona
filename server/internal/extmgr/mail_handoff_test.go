@@ -23,6 +23,7 @@ import (
 	portable "github.com/nwverse/persona/server/extensions/mail"
 	"github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/connector"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/mailwire"
 	"github.com/nwverse/persona/server/internal/moduleswitch"
@@ -111,6 +112,44 @@ func stopHostedMail(m *Manager) {
 	m.connectors.Stop()
 	if hp := m.extensions.get(mailID); hp != nil {
 		hp.stop()
+	}
+}
+
+func TestMailLegacyHistoryRequiresDurableSameInstallOwnership(t *testing.T) {
+	oldOfficial := extension.Official
+	extension.Official = extension.OfficialMarket{SigningKey: "test-official-key"}
+	t.Cleanup(func() { extension.Official = oldOfficial })
+	at := time.Now().UTC().Truncate(time.Microsecond)
+	row := extension.Record{
+		ID: mailID, Source: extension.SourceInstalled, Version: "2.0.0", InstalledAt: at,
+		BuiltinPredecessor: true, MarketKey: extension.Official.SigningKey,
+		Origin: "market:official/" + mailID,
+	}
+	p := &extension.Extension{Record: row}
+	if mailLegacyHistory(p) {
+		t.Fatal("predecessor marker alone granted legacy history")
+	}
+	// Process state neither grants nor revokes history after the durable commit.
+	p.Record.NewInstallation = true
+	if mailLegacyHistory(p) {
+		t.Fatal("NewInstallation process state granted legacy history")
+	}
+	p.Record.LegacyDataOwner = true
+	if !mailLegacyHistory(p) {
+		t.Fatal("verified durable owner lost legacy history")
+	}
+	p.Record.NewInstallation = false
+	for _, alter := range []func(*extension.Record){
+		func(r *extension.Record) { r.InstalledAt = time.Time{} },
+		func(r *extension.Record) { r.StorageID = "another-slot" },
+		func(r *extension.Record) { r.MarketKey = "untrusted-key" },
+		func(r *extension.Record) { r.BuiltinPredecessor = false },
+	} {
+		copy := *p
+		alter(&copy.Record)
+		if mailLegacyHistory(&copy) {
+			t.Fatalf("altered installation retained legacy history: %+v", copy.Record)
+		}
 	}
 }
 
@@ -398,6 +437,144 @@ func TestMailStandardHandoffPostgres(t *testing.T) {
 		if *status.NumMessages != uint32(1+2*i) {
 			t.Fatal("move count")
 		}
+	}
+}
+
+// An official package with no built-in predecessor must be admitted on the manager path while staying isolated:
+// it receives no legacy global account, Microsoft setting or connector-secret authority.
+func TestMailFreshOfficialRuntimeAdmissionIsScoped(t *testing.T) {
+	ctx, id := t.Context(), mailID
+	store := isolatedExtensionStore(t)
+	h := newTestManagerWithModules(t, moduleswitch.Set{})
+	h.ctx, h.store, h.opts.Store = ctx, store, store
+	startHostedMail(h)
+	t.Cleanup(func() { stopHostedMail(h) })
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	waitLong(t, "built-in Mail", func() bool { return h.connectors.Offers(mailwire.ToolSearch) })
+
+	const password = "legacy-password-sentinel-73a6"
+	const oauth = "legacy-oauth-refresh-sentinel-73a6"
+	const microsoft = "legacy-microsoft-client-sentinel-73a6"
+	const connectorSecret = "legacy-connector-secret-sentinel-73a6"
+	pw, err := h.secret.Seal(password)
+	must(err)
+	oauthEnc, err := h.secret.Seal(`{"refresh_token":"` + oauth + `"}`)
+	must(err)
+	msEnc, err := h.secret.Seal(microsoft)
+	must(err)
+	connEnc, err := h.secret.Seal(connectorSecret)
+	must(err)
+	must(store.ReplaceMailAccounts(ctx, []mailwire.AccountRow{{
+		ID: "legacy", Email: "legacy@example.com", Data: json.RawMessage(`{"id":"legacy","email":"legacy@example.com"}`),
+		PasswordEnc: pw, OAuthEnc: oauthEnc,
+	}}))
+	must(store.PutSetting(ctx, mailwire.MicrosoftClientSetting, map[string]string{"enc": msEnc}))
+	must(store.PutConnectorSecret(ctx, id, connEnc))
+	// If the scoped path attempted the one-time file import this malformed file would fail the first load.
+	must(os.WriteFile(filepath.Join(h.cfg.dir, "mail_accounts.json"), []byte("{"), 0o600))
+
+	dir := t.TempDir()
+	must(os.WriteFile(filepath.Join(dir, extension.ManifestFile), mailMarketManifest(), 0o644))
+	must(os.Mkdir(filepath.Join(dir, "bin"), 0o755))
+	for _, target := range []string{"linux-amd64", "linux-arm64", "darwin-amd64", "darwin-arm64"} {
+		must(os.WriteFile(filepath.Join(dir, "bin", "mail-"+target), []byte(fmt.Sprintf("#!/bin/sh\nexec %q mail 2.0.0\n", selfExecutable())), 0o755))
+	}
+	mid := stageOfficialVoice(t, h, deviceToken("dev_phone", roleFull), dir)
+	rec, entry, err := h.marketEntry(mid, id)
+	must(err)
+	if !h.builtinMarketUpgrade(rec, entry) {
+		t.Fatal("official Mail package was not eligible")
+	}
+	// Install the same signed package as a row without a built-in predecessor, as on a build without the compiled
+	// Mail registration. The registry has no built-in to treat it as a handoff.
+	must(store.DeleteExtension(ctx, id))
+	parsed, err := extension.Parse(mailMarketManifest())
+	must(err)
+	raw, err := json.Marshal(parsed)
+	must(err)
+	at := time.Now().UTC().Truncate(time.Microsecond)
+	installed := extension.Record{
+		ID: id, Source: extension.SourceInstalled, Origin: extension.MarketOrigin(mid, id), MarketKey: extension.Official.SigningKey,
+		Version: parsed.Version, Manifest: raw, Granted: parsed.Permissions, Enabled: true,
+		InstalledAt: at, UpdatedAt: at, NewInstallation: true,
+	}
+	must(store.PutExtension(ctx, installed))
+	packageDir := filepath.Join(h.extensions.root, "installed", id, parsed.Version)
+	must(os.MkdirAll(packageDir, 0o755))
+	must(os.WriteFile(filepath.Join(packageDir, extension.ManifestFile), mailMarketManifest(), 0o644))
+	reg := extension.NewRegistry(h.extensions.root, store, hubSealer{h}, h.build.Number)
+	reg.VerifyContribution = h.verifyContribution
+	must(reg.Load(ctx))
+	h.extensions.reg = reg
+
+	p := reg.SnapshotExact(id)
+	if p == nil || p.Problem != "" || !h.trustedMail(ctx, p) {
+		problem := ""
+		if p != nil {
+			problem = p.Problem
+		}
+		t.Fatalf("fresh official Mail was not admitted: %s", problem)
+	}
+	if mailLegacyHistory(p) {
+		t.Fatal("fresh official Mail acquired legacy history")
+	}
+	if got := mailConnectorSecrets(id, p, connectorSecrets{h: h, id: id}); got != nil {
+		t.Fatal("fresh Mail received the global connector secret store")
+	}
+	kb := mailKnowledgeBase(id, p, kbPosts{h: h, id: id})
+	if _, err := kb.PendingPosts(ctx, 10); err == nil {
+		t.Fatal("fresh Mail read historical pending posts")
+	}
+	if _, err := kb.ArchivedChats(ctx, id); err == nil {
+		t.Fatal("fresh Mail read archived chats and their cursors")
+	}
+
+	// Stale or altered snapshots and expanded/revoked grants fail the exact admission recheck.
+	for _, alter := range []func(*extension.Extension){
+		func(p *extension.Extension) { p.Record.UpdatedAt = p.Record.UpdatedAt.Add(time.Microsecond) },
+		func(p *extension.Extension) { p.Record.InstalledAt = p.Record.InstalledAt.Add(time.Microsecond) },
+		func(p *extension.Extension) { p.Record.StorageID = "another-slot" },
+		func(p *extension.Extension) { p.Record.Origin = "dir:mail" },
+		func(p *extension.Extension) { p.Record.MarketKey = "other-key" },
+		func(p *extension.Extension) { p.Record.Granted.Network = nil },
+		func(p *extension.Extension) { p.Record.Remote = &extension.Remote{Package: true} },
+		func(p *extension.Extension) { p.Problem = "stopped" },
+		func(p *extension.Extension) { p.PendingBuiltin = p.Full },
+		func(p *extension.Extension) { p.Record.LegacyDataOwner = true },
+	} {
+		copy := *p
+		alter(&copy)
+		if h.trustedMail(ctx, &copy) {
+			t.Fatalf("stale or forged provider admitted: %+v", copy.Record)
+		}
+	}
+
+	// The scope-bound store is empty even though the legacy table, Microsoft setting and connector secret exist.
+	scope := db.ExtensionInstallationScope(p.Record.StorageKey(), p.Record.InstalledAt)
+	scoped, err := store.ForInstallation(scope)
+	must(err)
+	scopedRows, err := scoped.MailAccounts(ctx)
+	must(err)
+	if len(scopedRows) != 0 {
+		t.Fatalf("fresh scope saw legacy accounts: %+v", scopedRows)
+	}
+	found, enc, err := store.MailClientSettingScoped(ctx, scope)
+	must(err)
+	if found || enc != "" {
+		t.Fatalf("fresh scope saw the legacy Microsoft setting: %q", enc)
+	}
+	legacyRows, err := store.MailAccounts(ctx)
+	must(err)
+	if len(legacyRows) != 1 || legacyRows[0].ID != "legacy" || legacyRows[0].PasswordEnc != pw || legacyRows[0].OAuthEnc != oauthEnc {
+		t.Fatalf("legacy rows changed: %+v", legacyRows)
+	}
+	if sealed, ok, err := store.ConnectorSecret(ctx, id); err != nil || !ok || sealed != connEnc {
+		t.Fatalf("global connector secret changed: ok=%v err=%v", ok, err)
 	}
 }
 

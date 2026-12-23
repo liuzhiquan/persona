@@ -140,5 +140,16 @@
   "token_create": "Create on GitHub",
   "for_manager": "For the assistant “{name}”: only its copy changes (each assistant has its own extensions).",
   "newer_incompatible_title": "Newer version {version} isn't compatible with this Persona",
-  "newer_incompatible_inline": "Version {version} isn't compatible: {reason}"
+  "newer_incompatible_inline": "Version {version} isn't compatible: {reason}",
+  "starter_pack_badge": "Recommended",
+  "starter_pack_count_one": "Includes 1 extension",
+  "starter_pack_count_other": "Includes {count} extensions",
+  "starter_pack_desc": "Install everyday official extensions together. Review what each one can do before installing.",
+  "starter_pack_preview": "Preview & install",
+  "starter_pack_dismiss": "Not now",
+  "pack_member_install": "Will install",
+  "pack_member_upgrade": "Will update · Keeps settings",
+  "pack_member_installed": "Installed · Kept as is",
+  "pack_member_disabled": "Disabled · Stays off",
+  "pack_preserved_notice": "Members already installed or turned off will keep their current state and settings, and won't be reset or turned back on."
 }

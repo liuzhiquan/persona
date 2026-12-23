@@ -6,7 +6,6 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"net/url"
 	"strings"
@@ -16,14 +15,10 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/extwire"
+	"github.com/nwverse/persona/server/internal/hub/httpauth"
 	"github.com/nwverse/persona/server/internal/hub/publicshare"
 	"github.com/nwverse/persona/server/internal/hub/reviewshares"
 	"github.com/nwverse/persona/server/internal/shareproof"
-)
-
-const (
-	publicReviewPrefix = publicshare.Prefix
-	reviewPagePrefix   = publicshare.PagePrefix
 )
 
 type reviewShareStore interface {
@@ -37,6 +32,21 @@ var _ reviewShareStore = (*db.DB)(nil)
 func (h *Hub) reviewStore() reviewShareStore {
 	s, _ := h.store.(reviewShareStore)
 	return s
+}
+
+func (h *Hub) reviewOwnerDeps() reviewshares.OwnerDeps {
+	return reviewshares.OwnerDeps{
+		Store:   func() reviewshares.Store { return h.reviewStore() },
+		Host:    reviewHost{h},
+		Digests: &h.review.digests,
+		Caller: func(r *http.Request) (string, bool) {
+			p := principalOf(r.Context())
+			if p.Role != roleFull || p.PairHash != "" || p.Extension != "" {
+				return "", false
+			}
+			return p.ID, true
+		},
+	}
 }
 
 type reviewRuntimeState struct {
@@ -74,38 +84,19 @@ func (h *Hub) reviewInviteKey() []byte {
 	return h.review.inviteKey
 }
 
-func reviewHeaders(w http.ResponseWriter)  { publicshare.Headers(w) }
-func reviewNotFound(w http.ResponseWriter) { publicshare.NotFound(w) }
-func reviewJSONError(w http.ResponseWriter, status int, code, message string) {
-	publicshare.Error(w, status, code, message)
-}
-
-func reviewSnapshotStatus(snapshot db.ReviewSnapshot, now time.Time) string {
-	return string(publicshare.Status(snapshot, now))
-}
-
 func (host reviewHost) PublicURL(rawToken string) string {
 	h := host.hub
-	if origin := h.sharingOrigin(); origin != "" {
-		return origin + reviewPagePrefix + rawToken
+	if origin := h.sharing().SharingOrigin(); origin != "" {
+		return origin + publicshare.PagePrefix + rawToken
 	}
 	if h.cfg != nil && strings.TrimSpace(h.cfg.PublicURL) != "" {
-		return strings.TrimRight(strings.TrimSpace(h.cfg.PublicURL), "/") + reviewPagePrefix + rawToken
+		return strings.TrimRight(strings.TrimSpace(h.cfg.PublicURL), "/") + publicshare.PagePrefix + rawToken
 	}
-	return reviewPagePrefix + rawToken
+	return publicshare.PagePrefix + rawToken
 }
 
-func (h *Hub) reviewPageRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("/r", func(w http.ResponseWriter, r *http.Request) {
-		reviewHeaders(w)
-		http.NotFound(w, r)
-	})
-	mux.HandleFunc("/r/", h.serveReviewSite)
-	mux.HandleFunc("/review-assets/", h.serveReviewSite)
-	mux.HandleFunc("/public-review/", func(w http.ResponseWriter, r *http.Request) {
-		reviewHeaders(w)
-		http.NotFound(w, r)
-	})
+func (h *Hub) handlePublicReviewAPI(w http.ResponseWriter, r *http.Request) {
+	h.review.access.Serve(w, r, h.reviewStore(), reviewHost{h})
 }
 
 func (h *Hub) serveReviewSite(w http.ResponseWriter, r *http.Request) {
@@ -114,51 +105,12 @@ func (h *Hub) serveReviewSite(w http.ResponseWriter, r *http.Request) {
 		dir = h.cfg.dir
 	}
 	publicshare.ServeSite(w, r, dir, webDist, func() bool {
-		origin, dedicated := h.sharingDispatchTarget()
+		origin, dedicated := h.sharing().SharingDispatchTarget()
 		return dedicated && origin != "" && publicshare.MatchesOriginHost(r, origin)
 	})
 }
 
-func (h *Hub) reviewOwnerRoutes(api *http.ServeMux) {
-	wrap := func(fn func(reviewshares.Owner, http.ResponseWriter, *http.Request)) http.HandlerFunc {
-		return func(w http.ResponseWriter, r *http.Request) {
-			p := principalOf(r.Context())
-			if p.Role != roleFull || p.PairHash != "" || p.Extension != "" {
-				writeErrCode(w, http.StatusForbidden, "permission_denied", errors.New("full owner credentials required"))
-				return
-			}
-			store := h.reviewStore()
-			if store == nil {
-				writeErrCode(w, http.StatusServiceUnavailable, "unavailable", errors.New("review store unavailable"))
-				return
-			}
-			ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
-			defer cancel()
-			owner := reviewshares.NewOwner(store, reviewHost{h}, &h.review.digests, p.ID)
-			fn(owner, w, r.WithContext(ctx))
-		}
-	}
-
-	api.HandleFunc("POST /api/v1/review-shares", wrap(reviewshares.Owner.Create))
-	api.HandleFunc("GET /api/v1/review-shares", wrap(reviewshares.Owner.List))
-	api.HandleFunc("GET /api/v1/review-shares/{id}", wrap(reviewshares.Owner.Get))
-	api.HandleFunc("GET /api/v1/review-shares/{id}/assets/{asset_id}", wrap(reviewshares.Owner.Asset))
-	api.HandleFunc("PATCH /api/v1/review-shares/{id}", wrap(reviewshares.Owner.Update))
-	api.HandleFunc("DELETE /api/v1/review-shares/{id}", wrap(reviewshares.Owner.Revoke))
-	api.HandleFunc("POST /api/v1/review-shares/{id}/invites", wrap(reviewshares.Owner.CreateInvite))
-	api.HandleFunc("GET /api/v1/review-shares/{id}/invites", wrap(reviewshares.Owner.ListInvites))
-	api.HandleFunc("DELETE /api/v1/review-shares/{id}/invites/{invite_id}", wrap(reviewshares.Owner.RevokeInvite))
-	api.HandleFunc("POST /api/v1/review-shares/{id}/digest", wrap(reviewshares.Owner.FlushDigest))
-	api.HandleFunc("POST /api/v1/review-shares/{id}/seen", wrap(reviewshares.Owner.MarkSeen))
-	api.HandleFunc("POST /api/v1/review-shares/{id}/comments", wrap(reviewshares.Owner.Comment))
-	api.HandleFunc("PATCH /api/v1/review-shares/{id}/comments/{comment_id}/resolution", wrap(reviewshares.Owner.Resolve))
-}
-
 type reviewHost struct{ hub *Hub }
-
-func (h *Hub) handlePublicReviewAPI(w http.ResponseWriter, r *http.Request) {
-	h.review.access.Serve(w, r, h.reviewStore(), reviewHost{h})
-}
 
 func (host reviewHost) Admit(w http.ResponseWriter, r *http.Request, tokenHash string, now time.Time) (string, func(), bool) {
 	peer, authenticated := host.hub.sharingPeer(r, now)
@@ -173,20 +125,12 @@ func (host reviewHost) Admit(w http.ResponseWriter, r *http.Request, tokenHash s
 
 func (host reviewHost) InviteKey() []byte { return host.hub.reviewInviteKey() }
 func (reviewHost) CheckPasscode(encoded, password string) bool {
-	return checkAdminPassword(encoded, password)
+	return httpauth.CheckAdminPassword(encoded, password)
 }
 func (host reviewHost) WakeDigest() { host.hub.review.digests.Wake() }
-func (reviewHost) SectionLabel(markdown, sectionKey, storedLabel, quoteText string) string {
-	blocks := parseReviewMarkdownBlocks(markdown)
-	return resolveCommentSectionLabelFromBlocks(sectionKey, storedLabel, quoteText, blocks, reviewSectionLabels(markdown))
-}
 
-func (reviewHost) HashPasscode(password string) (string, error) { return hashAdminPassword(password) }
-func (reviewHost) SectionLabels(markdown string) map[string]string {
-	return reviewSectionLabels(markdown)
-}
-func (reviewHost) EnrichComments(comments []db.ReviewComment, markdown string) []db.ReviewComment {
-	return enrichCommentsSectionLabels(comments, markdown)
+func (reviewHost) HashPasscode(password string) (string, error) {
+	return httpauth.HashAdminPassword(password)
 }
 
 func (host reviewHost) BeginDigest(ctx context.Context) (func(), bool) {

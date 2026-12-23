@@ -18,6 +18,9 @@ import persona.core.contracts.generated.TodoReason
 import persona.core.hub.ProtocolCompatibilityMockServer as MockWebServer
 
 class HttpTasksApiTodoViewTest {
+    /** A marker-less /tasks 200 tells the client this hub needs the legacy /todos ledger. */
+    private fun coreListProbe() = MockResponse().setBody("""{"tasks":[]}""")
+
     private fun apiFor(server: MockWebServer, features: Set<String>): HttpTasksApi {
         val http = OkHttpClient.Builder().retryOnConnectionFailure(false).build()
         return HttpTasksApi({ path, method, body, options ->
@@ -33,6 +36,7 @@ class HttpTasksApiTodoViewTest {
     fun todoWriteSeqCrossesFullReadAndRevision304() = runBlocking {
         MockWebServer().use { server ->
             val api = apiFor(server, setOf("todo_revision"))
+            server.enqueue(coreListProbe())
             server.enqueue(
                 MockResponse().setResponseCode(200)
                     .setHeader("ETag", "\"t1\"")
@@ -53,6 +57,7 @@ class HttpTasksApiTodoViewTest {
     fun streamingTodosDecodesTodoViewAndUnknownEnumsAndLegacyNulls() = runBlocking {
         MockWebServer().use { server ->
             val api = apiFor(server, setOf(TODO_VIEW_FEATURE))
+            server.enqueue(coreListProbe())
             server.enqueue(
                 MockResponse().setBody(
                     """

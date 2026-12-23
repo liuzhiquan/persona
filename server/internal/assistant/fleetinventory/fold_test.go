@@ -522,3 +522,25 @@ func TestFoldFleetMatchesFoldSessionsParity(t *testing.T) {
 		t.Fatalf("parity fuzz did not cover both worker (%v) and side (%v) folds", sawWorker, sawSide)
 	}
 }
+
+// A hidden row (a review's reviewer, which publishList leaves out) is no parent, and it is not counted in a parent's
+// children or the state the parent shows (the manager's TestFoldLeavesReviewersOut hides its reviewers).
+func TestFoldSessionsLeavesHiddenOut(t *testing.T) {
+	list := []proto.Session{
+		foldRow("lead", proto.StateIdle, nil),
+		foldRow("kid", proto.StateWorking, func(s *proto.Session) { s.IsSubagent, s.ParentSessionID = true, "lead" }),
+		foldRow("reviewer", proto.StateNeedsYou, func(s *proto.Session) { s.IsSubagent, s.ParentSessionID = true, "lead" }),
+		foldRow("under-reviewer", proto.StateWorking, func(s *proto.Session) { s.IsSubagent, s.ParentSessionID = true, "reviewer" }),
+	}
+	f := FoldSessions(list, map[string]bool{"reviewer": true})
+	f.Apply(list)
+	if got := rowNamed(list, "lead").Children(); got != (proto.SessionChildren{Total: 1, Working: 1}) {
+		t.Fatalf("rollup %+v", got)
+	}
+	if lead := rowNamed(list, "lead"); lead.FoldedState() != proto.StateWorking {
+		t.Fatalf("the parent shows %s", lead.FoldedState())
+	}
+	if r, u := rowNamed(list, "reviewer"), rowNamed(list, "under-reviewer"); r.Hierarchy != nil || u.FoldedUnder() != "" {
+		t.Fatalf("reviewer %+v, its child under %q", r.Hierarchy, u.FoldedUnder())
+	}
+}

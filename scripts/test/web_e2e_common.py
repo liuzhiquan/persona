@@ -98,10 +98,20 @@ def todo_rows(hub, token):
 def todo_item_path(hub, token, tid):
     """The item path a hub-side read/write should use in the active domain.
 
-    Strict domain: `/api/v1/tasks/{id}` (the client's canonical twin; the strict pre-handler `/todos` replay is a
-    client concern and stays covered by the explicit fallback tests). Legacy: `/api/v1/todos/{id}`.
+    Strict domain: a Personal To-dos item uses `/api/v1/modules/personal-todos/items/{id}` and every other row uses
+    `/api/v1/tasks/{id}` (the client's canonical twin; the strict pre-handler `/todos` replay is a client concern and
+    stays covered by the explicit fallback tests). Legacy: `/api/v1/todos/{id}`.
     """
-    return f"/api/v1/tasks/{tid}" if task_domain_active(hub, token) else f"/api/v1/todos/{tid}"
+    if not task_domain_active(hub, token):
+        return f"/api/v1/todos/{tid}"
+    try:
+        personal = call(hub, token, "GET", "/api/v1/modules/personal-todos/items")
+        if any(item.get("id") == tid for item in personal.get("items") or []):
+            return f"/api/v1/modules/personal-todos/items/{tid}"
+    except Exception:
+        # The module is optional; without it every row is a Core task.
+        pass
+    return f"/api/v1/tasks/{tid}"
 
 
 def fresh(browser, token, viewport, scheme="light", timeout_ms=10000):

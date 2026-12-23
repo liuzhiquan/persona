@@ -1,36 +1,40 @@
 import SwiftUI
 
 /// By App (#3756): the agents as someone working in the desktop apps knows them, by the app they run in. A section per
-/// agent's desktop app (Claude's, the Codex App, then any other by name), then one per terminal engine an agent runs in
-/// (herdr, Herdr App, Orca, Tern: the agents Persona and its assistant start there, #6567), then Other for every agent
-/// outside both (the command line in another terminal, a Lark group's topic, a runtime, or a node that does not say).
-/// Running and offline agents alike, the latest first, as the apps' sidebars list them (`AgentListOrder.recent`); an app
-/// with no agent has no section. Which app is the node's `agent_surface`, as the agent's mark draws it (`AgentKind`);
-/// which engine, the host the node placed it in (`space_kind`).
+/// agent's desktop app (Claude's, the Codex App, then any other by name), then Antigravity for standalone Antigravity
+/// runtime sessions, then one per host engine an agent runs in (herdr, Herdr App, Orca, Tern, Rex, T3 Code), then Other
+/// for every agent outside those (the command line in another terminal, a Lark group's topic, another runtime, or a node
+/// that does not say). Running and offline agents alike, the latest first, as the apps' sidebars list them
+/// (`AgentListOrder.recent`); an app with no agent has no section. Which app is the node's `agent_surface`, as the
+/// agent's mark draws it (`AgentKind`); which engine, the host the node placed it in (`space_kind`, `host`, or a
+/// recognized host surface such as `t3code`).
 nonisolated struct AppGroup: Identifiable, Sendable {
-    /// "app/desktop/<agent>", "app/engine/<engine>" or "app/other": the section's id and its fold key (`dev.folded`).
+    /// "app/desktop/<agent>", "app/runtime/<agent>", "app/engine/<engine>" or "app/other": the section's id and its fold key (`dev.folded`).
     var id: String
-    /// The app: the agent's mark on its desktop app; nil for an engine's section and Other.
+    /// The app: the agent's mark on its desktop app or runtime; nil for an engine's section and Other.
     var kind: AgentKind?
-    /// The terminal engine of an engine's section; nil for a desktop app's and Other.
+    /// The host engine of an engine's section; nil for a desktop app's, runtime's and Other.
     var engine: MachineEngine? = nil
     var sessions: [Session]
     /// Its agents by project, as the desktop apps' sidebars list them: the latest project first (the Codex App's in its
     /// own order first), Other last.
     var projects: [AppProject] = []
 
-    /// Its projects have headings: a desktop app's or an engine's section, unless every agent of it is in Other (then they
-    /// are listed as before). Other's section is not by project: its agents are other terminals' and the like.
+    /// Its projects have headings: a desktop app's, Antigravity's or an engine's section, unless every agent of it is in
+    /// Other (then they are listed as before). Other's section is not by project: its agents are other terminals' and
+    /// the like.
     var showsProjects: Bool { !projects.isEmpty && !(projects.count == 1 && projects[0].isOther) }
 
     /// The app as the rest of the list names it: "Claude desktop app" (a session's source), "Codex App" (the node's
-    /// `agent_name`), else "<agent> desktop app"; "Other".
+    /// `agent_name`), "Antigravity" (Antigravity runtime), else "<agent> desktop app"; "Other".
     var title: String {
         if let engine { return engine.name }
+        if id == AppGroups.antigravityID { return "Antigravity" }
         return switch kind?.name {
         case nil: String(localized: "Other")
         case "Claude Code": String(localized: "Claude desktop app")
         case "Codex": String(localized: "Codex App")
+        case "Antigravity Desktop": "Antigravity Desktop"
         case let name?: String(localized: "\(name) desktop app", comment: "By App's section of another agent's desktop app: TRAE desktop app")
         }
     }
@@ -38,21 +42,51 @@ nonisolated struct AppGroup: Identifiable, Sendable {
 
 nonisolated enum AppGroups {
     static let otherID = "app/other"
+    static let antigravityID = "app/runtime/agy"
     /// The desktop apps first, in this order; any other after them by name.
     private static let known = ["Claude Code", "Codex"]
-    /// The terminal engines with a section of their own, in this order, after the desktop apps (`space_kind` as the node
-    /// sends it: the host it placed the agent in).
-    static let engines: [MachineEngine] = [.herdr, .herdrApp, .orca, .tern, .rex]
+    /// The host engines with a section of their own, in this order, after the desktop apps (`space_kind` / `host` /
+    /// recognized host surface as the node sends it).
+    static let engines: [MachineEngine] = [.herdr, .herdrApp, .orca, .tern, .rex, .t3code]
+    /// Non-Antigravity host/runtime IDs that keep ownership when running an Antigravity agent inside them.
+    private static let nonAntigravityHosts: Set<String> = [
+        "herdr", "herdr-core", "orca", "tern", "rex", "paseo", "cindy", "t3code", "botmux",
+    ]
 
-    /// The terminal engine an agent runs in, from the host the node placed it in; nil for none (a terminal or tmux pane
-    /// outside the engines, a runtime, an agent the node did not place).
+    /// The host engine an agent runs in, from the host the node placed it in or a recognized host surface ("t3code");
+    /// nil for none (a terminal or tmux pane outside the engines, another runtime, an agent the node did not place).
     static func engine(of s: Session) -> MachineEngine? {
-        guard let kind = s.spaceKind else { return nil }
-        return engines.first { $0.rawValue == kind }
+        if let kind = s.spaceKind, let engine = engines.first(where: { $0.rawValue == kind }) {
+            return engine
+        }
+        if let host = s.host, let engine = engines.first(where: { $0.rawValue == host }) {
+            return engine
+        }
+        if s.sourceKind == "runtime", s.sourceInstanceID == MachineEngine.t3code.rawValue {
+            return .t3code
+        }
+        if s.agentSurface == MachineEngine.t3code.rawValue {
+            return .t3code
+        }
+        return nil
+    }
+
+    /// Whether `s` is a standalone Antigravity runtime (CLI or Desktop companion) not owned by another host engine.
+    static func isAntigravityRuntime(_ s: Session) -> Bool {
+        guard s.sourceKind == "runtime", (s.host ?? "").isEmpty else { return false }
+        let instance = (s.sourceInstanceID ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let space = (s.spaceKind ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if nonAntigravityHosts.contains(instance) || nonAntigravityHosts.contains(space) { return false }
+        if instance == "agy" || instance == "antigravity-desktop" || space == "agy" || space == "antigravity-desktop" {
+            return true
+        }
+        let agent = (s.agent ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return agent == "agy" || agent == "antigravity" || agent == "antigravity-desktop"
     }
 
     static func build(_ sessions: [Session]) -> [AppGroup] {
         var desktop: [String: AppGroup] = [:]
+        var antigravity: [Session] = []
         var byEngine: [String: AppGroup] = [:]
         var other: [Session] = []
         for s in sessions {
@@ -61,6 +95,8 @@ nonisolated enum AppGroups {
                 if let engine = engine(of: s) {
                     let id = "app/engine/" + engine.rawValue
                     byEngine[id, default: AppGroup(id: id, kind: nil, engine: engine, sessions: [])].sessions.append(s)
+                } else if isAntigravityRuntime(s) {
+                    antigravity.append(s)
                 } else {
                     other.append(s)
                 }
@@ -72,6 +108,10 @@ nonisolated enum AppGroups {
         func rank(_ g: AppGroup) -> Int { known.firstIndex(of: g.kind?.name ?? "") ?? known.count }
         var groups = desktop.values.sorted { a, b in
             rank(a) != rank(b) ? rank(a) < rank(b) : a.id < b.id
+        }
+        if !antigravity.isEmpty {
+            let agyKind = AgentKind(brand: Theme.Brand.agy, name: "Antigravity", surface: nil)
+            groups.append(AppGroup(id: antigravityID, kind: agyKind, sessions: antigravity))
         }
         groups += engines.compactMap { byEngine["app/engine/" + $0.rawValue] }
         if !other.isEmpty {
@@ -208,8 +248,9 @@ struct AppSectionHeader: View {
         CountsHeading {
             if let kind = app.kind {
                 AgentMark(kind: kind).accessibilityHidden(true) // the title names it
-            } else { // a terminal for an engine's section, the agents symbol for Other
-                ThemedIcon(app.engine != nil ? Theme.Icon.terminal : Theme.Icon.agents).foregroundStyle(.secondary)
+            } else { // an app window for T3 Code, a terminal for terminal engines, the agents symbol for Other
+                let symbol = app.engine == .t3code ? Theme.Icon.byApp : (app.engine != nil ? Theme.Icon.terminal : Theme.Icon.agents)
+                ThemedIcon(symbol).foregroundStyle(.secondary)
                     .scaledFrame(width: Theme.Size.markS, height: Theme.Size.markS) // lined up with the marks above
             }
             if compact {

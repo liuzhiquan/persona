@@ -53,7 +53,7 @@ func (s *Service) idle(ctx context.Context) idleness.Report {
 	sending := s.schedule().SendingCount()
 	r.Add(idleness.ScheduleSending, sending, "a scheduled task's message is going out")
 	s.chans.mu.Lock()
-	answering := len(s.chans.answering)
+	answering := s.chans.mem.AnsweringCount()
 	s.chans.mu.Unlock()
 	r.Add(idleness.ChannelAnswer, answering, "a channel's answer is going out")
 	s.work.mu.Lock()

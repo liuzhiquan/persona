@@ -285,6 +285,14 @@ so no two write the same files at once:
 - **index**: the search index ("Search index" below; `.search/`, which only this lane writes). A run reads the files changed since the
   last one and calls no model; its first run on an existing archive reads every file, which is why it does not share a lane.
 
+The archive, topics, organize, titles, minutes and recap lanes share a global heavy-work limit (two runs ordinarily, one while the
+foreground database pool is waiting or full, IO pressure/load is high, or a KB read is recent). A deferred lane stays due and starts at a
+later round, so no scheduled work is dropped; ordinary concurrency returns after a stable quiet window. The index lane uses the same
+signals: its periodic full stat scan is spaced further apart while restricted, a first build waits for a quiet moment, and a running update
+pauses between file batches and index merges while a search is active. Searches take at most two concurrent scan slots, honor their
+caller's cancellation between files, and honor that cancellation while waiting for the index-state lock; an interactive query returns the matches found inside
+its read budget with a partial marker instead of continuing after the caller's deadline. One-time open maintenance also runs from the
+archive lane after the engine is published, so a cold open does not hold the first search behind project and index-file housekeeping.
 Before starting lanes a round only checks, quickly, that the knowledge base is writable and the user's zone readable;
 moving the archive into the user's zone ("Time zones") is the archive lane's first step, so the loop never waits behind a
 lane's writes. The steps' backoffs (a failed source put off, `retryWait`) live with the manager's knowledge base, not the
@@ -328,7 +336,7 @@ the failure times and notice receipt in `assistant.kb_outage` so they survive a 
    Any other failure puts the chat off for 10 minutes, doubled with each failure in a row up to 6 hours (`compress_failures` / `compress_retry_at` in `meta.json`, cleared on success);
    a paused model connection, or no model set up for it, does not count: the chat stays due without a log line of its own, and the round's compression stops there (#10435; before, no model counted as a failure of each chat, put it off up to 6 hours and logged a line for each). Before this, a chat whose batch the model refused was sent again every round, every two minutes for days.
 3. **Evolution (evo)**: merge projects mentioned in compression into `projects/` (names or aliases equal after stripping punctuation and case are merged; otherwise create), append progress to `log.md`
-   and mark dirty. A chat the user holds to no project (`held_off_projects` in its `meta.json`, below) is not linked into any of them, nor are its people; its progress is still logged (before, it was linked again into every project it named that had not excluded it). Only aliases belonging to this project are accepted: names / aliases of other unmerged projects, single characters or two-letter abbreviations, and generic terms are rejected; at most 12 automatic aliases per project
+   and mark dirty. The progress line is dated by the messages the compression read, not by when it ran (#38893): the newest minute its window read, else the chat's last message, never later than now. A backlog compressed late (a model that failed for days, a knowledge base switched on over old history) keeps each update on its own day, so lines are appended in the order they are written, not always by date; topic distillation takes a stretch's date floor from its earliest line. A chat the user holds to no project (`held_off_projects` in its `meta.json`, below) is not linked into any of them, nor are its people; its progress is still logged (before, it was linked again into every project it named that had not excluded it). Only aliases belonging to this project are accepted: names / aliases of other unmerged projects, single characters or two-letter abbreviations, and generic terms are rejected; at most 12 automatic aliases per project
    (#2546: previously, several projects accumulated hundreds of aliases after a week and crossed into each other). Manual aliases from `kb_update` have no limit; `remove_aliases` deletes them. If several unmerged projects match a name,
    exact names outrank aliases; ties use most recently updated, not directory order.
    Aliases collected before these rules are pruned when the knowledge base opens (`PruneProjectAliases`): another unmerged project's name or slug, the project's own name, repeats, generic ones,
@@ -1822,6 +1830,31 @@ every client shows the same numbers:
   when it last took in a change: the time its manifest was written, which an update does whenever it read, dropped
   or merged anything (`kb.Store.SearchIndexUpdated`; "Search index" below). Absent while there is no index; an index
   that is up to date with files that have not changed keeps the time of its last change.
+
+## Command line: `personad kb search` / `list` / `get`
+
+External Agents, Skills and local scripts can read the knowledge base without a hub token through the resident node on
+the same computer:
+
+```bash
+personad kb search --query "release plan" --limit 20
+personad kb list --kind docs --tag reading --limit 30 --offset 0
+personad kb get --kind docs --id release-plan --recent-chars 12000
+```
+
+`search` accepts `--messages=false`; `list` also accepts `--include-untitled`; `get --recent-chars 0` omits recent
+messages. Each successful command prints the existing `kb.search`, `kb.list` or `kb.get` RPC JSON object as one line:
+`hits`, `items` plus `tags` and pagination, or `detail`. These are the same hit, entry and detail shapes as the
+corresponding `kb.read` HTTP routes; `list` keeps the RPC's `total` and optional `next_offset` fields for paging.
+Failures go to stderr. Exit codes are `0` success, `1` rejected or a malformed reply, `2` bad flags or manager
+`invalid_params`, `3` the local node, hub link or knowledge base unavailable, and `130` interrupted. The commands do
+not write an output file or keep a local cache.
+
+The socket file is `0600` in the user's data directory, and the node applies the same local-owner check as
+`personad notify` and `personad kb put-doc`. The node has a closed whitelist for the three existing read RPCs and
+cannot turn one into `kb.update`, `kb.put_doc` or another write. No command reads `hub.json`, no extension scope is
+added, and the manager keeps applying its existing reader grants. An older node that does not know these kinds
+returns `unknown kind`, which the CLI reports as unavailable rather than retrying another path.
 
 ## Command line: `personad kb put-doc`
 

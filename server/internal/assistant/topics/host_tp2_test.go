@@ -146,6 +146,13 @@ func waitForConditionTP2(t *testing.T, timeout time.Duration, desc string, cond 
 // AssistantID is the root's Service.id, which a Service a test builds without Options.ID has empty.
 func (h *tp2Host) AssistantID() string { return "" }
 
+// IsGuest is the root's isGuest (guest.go), whose guest marks these fixtures never set: no session here is a guest's.
+func (h *tp2Host) IsGuest(context.Context, string, string) bool { return false }
+
+// IsBackgroundSession is the root's isBackgroundSession (supervise_round.go). These fixtures set no background
+// supervisor and fork none, so no conversation here is a background one.
+func (h *tp2Host) IsBackgroundSession(context.Context, string) bool { return false }
+
 // WithRequestDeviceMemo is the root's withRequestDeviceMemo (devices_list_cache.go), which gives ctx a memo of the
 // device list and the settings for the request. Only the root's own reads of the device list and the settings use
 // those, and this host makes neither, so ctx is the same here.

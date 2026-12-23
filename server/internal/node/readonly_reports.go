@@ -83,7 +83,7 @@ func (n *Node) readonlyReportSocketRPC(ctx context.Context, req sockRequest, pee
 	n.mu.Lock()
 	reg, bin := n.readonlyReports, n.bin
 	n.mu.Unlock()
-	if reg == nil || !reg.PeerTrusted(req.ReadonlyReportToken, peerPID, bin, processExecPath, updateProcessArgv) {
+	if reg == nil || !reg.PeerTrusted(req.ReadonlyReportToken, peerPID, bin, readonlyreport.NodePeer(processExecPath, updateProcessArgv)) {
 		return readonlyreport.FailureResult(req.Kind, readonlyreport.PeerRefusalMessage)
 	}
 	return n.readonlyReportRPC(ctx, req)

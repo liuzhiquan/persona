@@ -14,11 +14,18 @@ import { composing } from "../../lib/send-history";
 import { useStore } from "../../lib/store";
 import { usePublicUIPlacements } from "../../lib/ui-placements-client";
 import { ONE_PANE, useMedia } from "../../lib/viewport";
-import { Button, cx, IconButton, Loading, PageLoading, Spinner, toast } from "../../ui/atoms";
+import { Button, IconButton, Loading, PageLoading, Spinner, toast } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { SearchField } from "../../ui/SearchField";
 import { onSegmentKey, SegmentedTrack } from "../../ui/Segmented";
 import { TreePaneSplitter } from "../../ui/TreePaneSplitter";
+import {
+  TaskListRowContent,
+  TASKS_FILTER_THUMB_CLASS,
+  TASKS_FILTER_TRACK_CLASS,
+  TasksFilterOptionFace,
+  tasksFilterOptionClass,
+} from "./TasksAtoms";
 import {
   createTask,
   filterTaskSummaries,
@@ -683,8 +690,8 @@ export function TasksBasicPage({ selectedId, manager: routeManager, standalone, 
                 <SegmentedTrack
                   role="radiogroup"
                   label={t("tasks-core.filter_label")}
-                  className="tasks-core-filter-track rounded-control bg-inset p-0.5 shadow-hairline"
-                  thumbClassName="rounded-chip bg-surface shadow-btn"
+                  className={TASKS_FILTER_TRACK_CLASS}
+                  thumbClassName={TASKS_FILTER_THUMB_CLASS}
                 >
                   {filters.map((item, i) => {
                     const selected = filter === item.id;
@@ -699,24 +706,14 @@ export function TasksBasicPage({ selectedId, manager: routeManager, standalone, 
                         data-selected={selected ? "true" : "false"}
                         onClick={() => setFilter(item.id)}
                         onKeyDown={(e) => onSegmentKey(e, i, filters.length, (j) => setFilter(filters[j]!.id))}
-                        className={cx(
-                          "relative z-[1] flex items-center justify-center gap-1.5 rounded-chip px-2 py-1.5 text-label font-medium transition-colors whitespace-nowrap",
-                          selected ? "text-ink" : "text-ink-2 hover:text-ink",
-                        )}
+                        className={tasksFilterOptionClass(selected)}
                       >
-                        <span className="tasks-core-filter-label">{item.label}</span>
-                        <span
-                          className={cx(
-                            "text-submeta tabular-nums",
-                            item.id === "needs_you" && item.count > 0
-                              ? "font-semibold text-attention"
-                              : selected
-                                ? "text-ink-2"
-                                : "text-ink-3",
-                          )}
-                        >
-                          {item.count}
-                        </span>
+                        <TasksFilterOptionFace
+                          label={item.label}
+                          count={item.count}
+                          selected={selected}
+                          highlight={item.id === "needs_you"}
+                        />
                       </button>
                     );
                   })}
@@ -872,47 +869,17 @@ export function TasksBasicPage({ selectedId, manager: routeManager, standalone, 
                               onClick={() => selectTask(task)}
                               {...taskRowHover({ id: task.id, manager: task.manager, title: task.title })}
                             >
-                              <div className="tasks-core-row-head">
-                                <span
-                                  className={cx(
-                                    "tasks-core-row-title truncate text-meta",
-                                    isTerminal ? "font-normal text-ink-2" : "font-medium text-ink",
-                                  )}
-                                >
-                                  {task.title}
-                                </span>
-                                <span className="tasks-core-row-time shrink-0 text-submeta text-ink-3 tabular-nums">
-                                  {ago(task.updated_at) || formatDate(task.updated_at)}
-                                </span>
-                              </div>
-                              <div className="tasks-core-row-meta text-submeta text-ink-3">
-                                <span className="tasks-core-status" data-tone={statusTone} data-phase={typeof parsedPhase === "string" ? parsedPhase : "unknown"}>
-                                  <span className="tasks-core-status-dot" aria-hidden="true" />
-                                  <span>{statusText}</span>
-                                </span>
-                                {waitText && (
-                                  <>
-                                    <span className="tasks-core-meta-sep" aria-hidden="true">·</span>
-                                    <span className="min-w-0 truncate text-ink-2" title={waitText}>{waitText}</span>
-                                  </>
-                                )}
-                                {agentCount > 0 && (
-                                  <>
-                                    <span className="tasks-core-meta-sep" aria-hidden="true">·</span>
-                                    <span className="shrink-0 tabular-nums text-ink-3">
-                                      {t("tasks-core.agent_count", { count: agentCount })}
-                                    </span>
-                                  </>
-                                )}
-                                {managerLabel && (
-                                  <>
-                                    <span className="tasks-core-meta-sep" aria-hidden="true">·</span>
-                                    <span className="shrink-0 text-ink-3" data-testid="task-row-manager">
-                                      {managerLabel}
-                                    </span>
-                                  </>
-                                )}
-                              </div>
+                              <TaskListRowContent
+                                title={task.title}
+                                timeText={ago(task.updated_at) || formatDate(task.updated_at)}
+                                statusText={statusText}
+                                statusTone={statusTone}
+                                phase={typeof parsedPhase === "string" ? parsedPhase : "unknown"}
+                                waitText={waitText || undefined}
+                                agentCountText={agentCount > 0 ? t("tasks-core.agent_count", { count: agentCount }) : undefined}
+                                managerLabel={managerLabel || undefined}
+                                terminal={isTerminal}
+                              />
                             </button>
                             {rolesOn && task.role_pipeline && (
                               <div className="px-3" onClick={(e) => e.stopPropagation()}>

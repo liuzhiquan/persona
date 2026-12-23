@@ -4,15 +4,15 @@ import (
 	"context"
 	"path/filepath"
 
-	"github.com/nwverse/persona/server/internal/agentexec/termhost/herdr"
-	"github.com/nwverse/persona/server/internal/agentexec/termhost/hostproc"
 	"github.com/nwverse/persona/server/internal/herdrcore"
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/herdr"
+	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/hostproc"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 )
 
 // This file is the node-side shim for the Herdr-core terminal-host cluster,
-// which now lives in server/internal/agentexec/termhost/herdr. The node keeps
+// which now lives in server/internal/node/agentexec/termhost/herdr. The node keeps
 // the type alias so every existing reference and the host registry keep
 // working, and wires the platform capabilities the execution package cannot
 // own: the process scan, the agy presence probe and the Windows login shell.

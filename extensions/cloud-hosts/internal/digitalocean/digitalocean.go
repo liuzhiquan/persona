@@ -479,7 +479,11 @@ func (a *adapter) Action(ctx context.Context, act core.Action) (wire.CloudAction
 	if err := a.call(ctx, token, http.MethodPost, "/droplets/"+strconv.FormatInt(id, 10)+"/actions", nil, body, &resp); err != nil {
 		return wire.CloudActionResult{}, err
 	}
-	if resp.Action != nil && resp.Action.Status == "errored" {
+	if resp.Action == nil || resp.Action.ID <= 0 {
+		// The request may have reached DigitalOcean, so this is not transient: the hub must not replay the write.
+		return wire.CloudActionResult{}, core.Failed("%s", core.T(act.Locale, "DigitalOcean did not confirm the action.", "DigitalOcean 没有确认这个操作。"))
+	}
+	if resp.Action.Status == "errored" {
 		return wire.CloudActionResult{}, core.Failed("%s", core.T(act.Locale, "DigitalOcean: the action failed.", "DigitalOcean：操作失败。"))
 	}
 	res := wire.CloudActionResult{Status: wire.CloudActionStatusAccepted}

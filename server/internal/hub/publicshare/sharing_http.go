@@ -91,6 +91,16 @@ func (h *Sharing) sharingRoutes(api *http.ServeMux) {
 		api.HandleFunc(pattern, h.forwardShareManagement)
 	}
 }
+
+// RegisterAdminSessionRoutes mounts the administrator session inventory with sharing-ownership status.
+func (h *Sharing) RegisterAdminSessionRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/v1/admin/sessions", h.AdminSessions)
+	// The two per-session patterns keep the literal-list loop the route guards read: the scope inventory
+	// enumerates direct literals only, so moving the loop here leaves its frozen baseline unchanged.
+	for _, pattern := range []string{"GET /api/v1/admin/sessions/{mid}/{sid}/ownership-inspection", "POST /api/v1/admin/sessions/{mid}/{sid}/owner"} {
+		mux.HandleFunc(pattern, h.AdminSessionOwner)
+	}
+}
 func (h *Sharing) centerSharing(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, publicSharePrefix) {

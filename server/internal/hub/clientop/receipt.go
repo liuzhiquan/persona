@@ -7,6 +7,7 @@ package clientop
 import (
 	"bytes"
 	"container/list"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -28,6 +29,11 @@ const (
 	Group       = "conversation_group"
 	GroupRename = "conversation_group_rename"
 )
+
+// TaskWriteWithReceipt reports whether a Task create or answer operation's receipt is bound to the resolved manager.
+func TaskWriteWithReceipt(pattern string) bool {
+	return pattern == assistantwire.RouteTaskCreate || pattern == assistantwire.RouteTaskAnswerAsk
+}
 
 func GroupKind(pattern string) string {
 	switch pattern {
@@ -216,6 +222,51 @@ func (s *OutboxSeen) Result(key string, now time.Time) (assistantwire.NotifyResu
 		return assistantwire.NotifyResult{}, false
 	}
 	return cloneOutboxResult(e.result), e.known
+}
+
+// ResultStore keeps handed-over results durably, so a new hub process can replay them.
+type ResultStore interface {
+	HandOverSaveResult(ctx context.Context, manager, id string, res assistantwire.NotifyResult) error
+	HandOverResult(ctx context.Context, manager, id string) (assistantwire.NotifyResult, bool, error)
+}
+
+// RememberResult persists the final receipt when store supports it, then remembers it for duplicate replay.
+func (s *OutboxSeen) RememberResult(ctx context.Context, store any, manager, id string, res assistantwire.NotifyResult, logf func(string, ...any)) {
+	if st, ok := store.(ResultStore); ok {
+		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		if err := st.HandOverSaveResult(sctx, manager, id, res); err != nil {
+			logf("outbox: [%s] %s: save result: %v", manager, id, err)
+		}
+		cancel()
+	}
+	s.Settle(manager+"\x00"+id, res)
+}
+
+// RecallResult finds a duplicate's final receipt in memory or from the durable handover claim. An error means the
+// durable receipt could not be read right now (a transient store failure), not that no receipt exists.
+func (s *OutboxSeen) RecallResult(ctx context.Context, store any, manager, id string, logf func(string, ...any)) (assistantwire.NotifyResult, bool, error) {
+	key := manager + "\x00" + id
+	if res, ok := s.Result(key, time.Now()); ok {
+		return res, true, nil
+	}
+	if st, ok := store.(ResultStore); ok {
+		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		res, found, err := st.HandOverResult(sctx, manager, id)
+		cancel()
+		if err != nil {
+			if errors.Is(err, db.ErrHandOverResultCorrupt) {
+				logf("outbox: [%s] %s: corrupt result ignored: %v", manager, id, err)
+				return assistantwire.NotifyResult{}, false, nil
+			}
+			logf("outbox: [%s] %s: read result: %v", manager, id, err)
+			return assistantwire.NotifyResult{}, false, err
+		}
+		if found {
+			s.Settle(key, res)
+			return res, true, nil
+		}
+	}
+	return assistantwire.NotifyResult{}, false, nil
 }
 
 // Forget drops a key and any result after a failed delivery.

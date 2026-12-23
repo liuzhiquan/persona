@@ -9,6 +9,7 @@ package knowledge
 import (
 	"context"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/ai"
@@ -105,6 +106,8 @@ type Options struct {
 	Dir string
 	// KeyDir holds handles.key, the key of the senders' identity hints (kb/handles.go); "": none are kept.
 	KeyDir string
+	// ResidentSpace answers for track-owned recordings in the resident phone-sync routes; nil when unavailable.
+	ResidentSpace ResidentSpaceHost
 }
 
 // Component is the assistant's knowledge base: its engine, loop, routes and bus methods, with the state that was the
@@ -115,22 +118,32 @@ type Component struct {
 	// it, and their handlers read Full and BodyError from it. nil until Module.Register runs.
 	kernel *seam.Kernel
 	kb     kbState
-	kbDisk kbDiskUse
-	outage kbOutage
+	// kbPressure decides when background scans and heavy lanes yield to the foreground (kb_backpressure.go).
+	kbPressure kbPressureGate
+	kbDisk     kbDiskUse
+	outage     kbOutage
 	// ui is the trusted history driver (knowledge_ui.go): nil without the module, set once by
 	// LoadUI as the assistant starts, before its loops run, so it is read without a lock; a test that sets it runs no
 	// loop that reads it.
 	ui           knowledgeuihost.Layer
 	historyHost  HistoryProvider
 	historyBound bool
+	// recordingResidentMu guards the old writer's ?now=1 handler and per-id first-upload gates used by the resident
+	// phone-sync endpoints (recording_routes_c5c2.go).
+	recordingResidentMu  sync.RWMutex
+	recordingLegacy      map[string]http.HandlerFunc
+	recordingUploadGates map[string]*recordingUploadGate
+	residentSpace        ResidentSpaceHost
 }
 
 // New is the knowledge base kept as o says (Dir "": none) on h; it opens when it is first needed (Get).
 func New(h Host, o Options) *Component {
 	c := &Component{host: h}
+	c.kbPressure.sample = c.readKBResources
 	c.kb.kick = make(chan struct{}, 1)
 	c.kb.wake = make(chan struct{}, 1)
 	c.kbHistoryInit()
 	c.kb.dir, c.kb.keyDir = o.Dir, o.KeyDir
+	c.residentSpace = o.ResidentSpace
 	return c
 }

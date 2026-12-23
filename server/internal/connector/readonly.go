@@ -1,9 +1,6 @@
 package connector
 
-import (
-	"strings"
-	"unicode"
-)
+import "github.com/nwverse/persona/server/internal/connectorwire"
 
 // writeVerbs are words in a tool's name that say it changes something. A subscription calls its tool again and again
 // with nobody watching, so a declared read-only tool is still refused when its name says otherwise (deny only: no
@@ -37,28 +34,5 @@ func WriteVerb(name string) string {
 	return ""
 }
 
-func nameWords(name string) []string {
-	var words []string
-	var cur []rune
-	flush := func() {
-		if len(cur) > 0 {
-			words = append(words, strings.ToLower(string(cur)))
-			cur = cur[:0]
-		}
-	}
-	rs := []rune(name)
-	for i, r := range rs {
-		switch {
-		case !unicode.IsLetter(r) && !unicode.IsDigit(r):
-			flush()
-		case unicode.IsUpper(r) && len(cur) > 0 && (unicode.IsLower(cur[len(cur)-1]) ||
-			i+1 < len(rs) && unicode.IsLower(rs[i+1]) && unicode.IsUpper(cur[len(cur)-1])):
-			flush()
-			cur = append(cur, r)
-		default:
-			cur = append(cur, r)
-		}
-	}
-	flush()
-	return words
-}
+// nameWords splits a tool name with the standard connectorwire.ActionWords rules.
+func nameWords(name string) []string { return connectorwire.ActionWords(name) }

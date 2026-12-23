@@ -111,17 +111,16 @@ func TestMachineFallbackMovesLeaderPreservesSupervisionAndDrainsRelay(t *testing
 	r.s.directions.mu.Unlock()
 	quiesceRelaysBeforeRestore(t, r.s)
 	r.supervisionOK["backup-a"] = false
-	r.s.relays.mu.Lock()
-	r.s.relayLocked(ctx)
-	r.s.relays.st.Queue["leader-1"] = []relayMsg{{
+	// Keep the cached revision in sync so the first failover wake can claim the head.
+	_, err := r.s.queueRelayDurable("leader-1", relayMsg{
 		From: "todo_42", Tool: superviseTool, Text: "Task T-42 finished and awaits review.", At: time.Now().Add(-time.Minute),
-	}}
-	_ = r.d.PutSetting(ctx, relayKey, r.s.relays.st)
-	r.s.relays.mu.Unlock()
+	})
+	mustDo(t, err)
 	text := r.moveFromAlias(t, "leader-1", "backup-b", "Supervising task T-42.")
 	if !strings.Contains(text, "Task T-42 finished") {
 		t.Fatalf("expected relay text on backup-b, got %s", text)
 	}
+	waitFor(t, "leader relay queue to drain", func() bool { return len(queuedRelays(r.s, "leader-1")) == 0 })
 	todo := Todo{ID: "todo_42", Supervision: &Supervision{Supervisor: "leader-1"}}
 	role, err := r.s.logicalRoleRequired(ctx, "server", "leader-1")
 	mustDo(t, err)

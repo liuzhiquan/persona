@@ -33,6 +33,7 @@ import { Icon, type IconName } from "../../ui/icons";
 import { useRpgRoleIcons } from "../../ui/RpgRoleIcon";
 import { Pill } from "../settings/SettingsParts";
 import { Empty, IconTile, SectionTitle, Switch } from "./parts";
+import { ROUTINES_HEADER_CLASS, UpcomingRunRowAtom } from "./RoutinesAtoms";
 import { lazyOverlay } from "../LazyOverlay";
 import { ExternalWatchesSection } from "./ExternalWatches";
 import { RunLine } from "./RunLine";
@@ -539,7 +540,7 @@ function RoutinesPage({
 
   return (
     <div className="flex h-full flex-col">
-      <header className="flex h-14 shrink-0 items-center gap-2 border-b border-line px-3 sm:px-4">
+      <header className={ROUTINES_HEADER_CLASS}>
         {/* host-owned sidebar navigation toggle */}
         <IconButton icon="sidebar" label={t("assistant-routines.sidebar")} onClick={onToggleSidebar} className="lg:hidden" />
         {rpgIcons && <rpgIcons.RpgRoleIcon role="courier" size={24} decorative />}
@@ -716,19 +717,14 @@ function RoutinesPage({
                 <SectionTitle>{t("assistant-routines.section_upcoming")}</SectionTitle>
                 <div className="divide-y divide-line overflow-hidden rounded-card bg-surface shadow-card">
                   {next.map((u) => (
-                    <div key={u.id} className="flex items-center gap-3 px-3.5 py-2.5">
-                      <div className="w-[52px] shrink-0">
-                        <div className="text-[15px] leading-tight font-semibold text-ink tabular-nums">{hm(u.at)}</div>
-                        <div className="text-[11px] text-ink-3">{dayLabel(u.at, now)}</div>
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5">
-                          <Icon name={u.repeating ? "loop" : "bell"} size={12} stroke={2.2} className="shrink-0 text-accent-ink" />
-                          <span className="truncate text-[13px] font-medium text-ink">{u.title}</span>
-                        </div>
-                        <div className="truncate text-[11.5px] text-ink-3">{u.detail} · {untilLabel(u.at, now)}</div>
-                      </div>
-                    </div>
+                    <UpcomingRunRowAtom
+                      key={u.id}
+                      time={hm(u.at)}
+                      day={dayLabel(u.at, now)}
+                      title={u.title}
+                      detail={`${u.detail} · ${untilLabel(u.at, now)}`}
+                      repeating={u.repeating}
+                    />
                   ))}
                 </div>
               </section>

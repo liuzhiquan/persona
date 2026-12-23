@@ -229,7 +229,7 @@ func (c *Component) gatewayModelBindings(ctx context.Context) map[string][]strin
 			switch {
 			case IsTaskPurpose(id):
 				var parent assistantwire.ModelBinding
-				parent, err = c.ResolveModel(ctx, "assistant")
+				parent, err = c.ResolveModel(ctx, TaskDefaultPurpose(strings.TrimPrefix(id, "task.")))
 				b.Provider = parent.Provider
 			case isExtensionPurpose(id):
 				var parent assistantwire.ModelBinding

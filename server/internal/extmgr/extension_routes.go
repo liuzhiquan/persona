@@ -746,10 +746,23 @@ func (h *Manager) extensionRoutes(api *http.ServeMux) {
 			plugins, id := ps(), r.PathValue("id")
 			plugins.packageMu.Lock()
 			defer plugins.packageMu.Unlock()
+			var guard *packageSwapDrain
+			canonical := plugins.reg.CanonicalID(id)
+			if current := plugins.reg.SnapshotExact(canonical); current != nil && current.PendingBuiltin != nil &&
+				in.Digest == extension.Digest(current.PendingBuiltin) {
+				var err error
+				guard, err = plugins.preparePackageSwap(r.Context(), []packageSwapTarget{{id: canonical, installed: current}})
+				if err != nil {
+					writeExtensionChangeError(w, r, http.StatusConflict, "upgrade_failed", err)
+					return
+				}
+			}
 			if err := plugins.reg.ApproveBuiltinUpgrade(r.Context(), id, in.Digest, actor(r)); err != nil {
+				guard.Abort()
 				writeExtensionChangeError(w, r, http.StatusConflict, "upgrade_failed", err)
 				return
 			}
+			guard.Complete()
 			writeExtensionJSON(w, r, detailOut(r, plugins.detail(r.Context(), plugins.reg.Snapshot(id))))
 			return
 		}

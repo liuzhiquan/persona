@@ -839,6 +839,12 @@ type mergeInput struct {
 // may be kept from two inputs. The keys and lists are read and written one after another, so a merge holds one
 // key's files in memory, not the segments. When ctx ends it stops, leaving no file.
 func mergeSegs(ctx context.Context, path string, inputs []mergeInput) (int, error) {
+	return mergeSegsYield(ctx, path, inputs, nil)
+}
+
+// mergeSegsYield is mergeSegs with a cooperative gate called between key batches. The gate is not called while the
+// writer holds an index mutex; it lets a long merge pause for a foreground search instead of competing with it.
+func mergeSegsYield(ctx context.Context, path string, inputs []mergeInput, yield func() error) (int, error) {
 	type source struct {
 		cur   *segCursor
 		remap []uint32 // a file's number in the merged segment; dropped: not kept
@@ -889,9 +895,17 @@ func mergeSegs(ctx context.Context, path string, inputs []mergeInput) (int, erro
 	}
 	var ids, out []uint32
 	for n := 1; w.err == nil; n++ {
-		if n%max(1, indexSizes.mergeAsks) == 0 && ctx.Err() != nil {
-			w.err = ctx.Err()
-			break
+		if n%max(1, indexSizes.mergeAsks) == 0 {
+			if ctx.Err() != nil {
+				w.err = ctx.Err()
+				break
+			}
+			if yield != nil {
+				if err := yield(); err != nil {
+					w.err = err
+					break
+				}
+			}
 		}
 		key, any := uint64(0), false
 		for _, s := range srcs {

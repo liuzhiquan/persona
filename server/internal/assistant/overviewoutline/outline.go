@@ -55,30 +55,8 @@ func invalidf(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", ErrInvalid, fmt.Sprintf(format, args...))
 }
 
-func isLeaf(kind string) bool {
-	return kind == assistantwire.OutlineKindQuestion || kind == assistantwire.OutlineKindTaskRef
-}
-
-func validKind(kind string) bool {
-	switch kind {
-	case assistantwire.OutlineKindGroup, assistantwire.OutlineKindSubgroup, assistantwire.OutlineKindQuestion, assistantwire.OutlineKindTaskRef:
-		return true
-	}
-	return false
-}
-
-func validSourceKind(kind string) bool {
-	return kind == assistantwire.OutlineSourceTask || kind == assistantwire.OutlineSourceChat
-}
-
-func validStatus(status string) bool {
-	switch status {
-	case assistantwire.OutlineStatusConcluded, assistantwire.OutlineStatusInProgress, assistantwire.OutlineStatusBlocked,
-		assistantwire.OutlineStatusInterrupt:
-		return true
-	}
-	return false
-}
+// isLeaf says whether a stored kind is an item (a question or a task reference).
+func isLeaf(kind string) bool { return assistantwire.OutlineNodeKind(kind).Leaf() }
 
 // cleanTitle trims and bounds a title; an empty or overlong title is invalid.
 func cleanTitle(s string) (string, error) {
@@ -112,6 +90,14 @@ func cleanRef(name, s string) (string, error) {
 // raises the revision and makes it unread again.
 func read(r db.OutlineNodeRow) bool { return r.AckedAt != nil && r.AckedRevision >= r.Revision }
 
+// timeOf is a stored nullable time as the wire carries it: the zero time when unset.
+func timeOf(t *time.Time) time.Time {
+	if t == nil {
+		return time.Time{}
+	}
+	return *t
+}
+
 // inView is the five tabs' leaf rule.
 func inView(view string, r db.OutlineNodeRow) bool {
 	cleared := r.ClearedAt != nil
@@ -119,11 +105,11 @@ func inView(view string, r db.OutlineNodeRow) bool {
 	case assistantwire.OutlineViewCleared:
 		return cleared
 	case assistantwire.OutlineViewUnread:
-		return !cleared && r.Status == assistantwire.OutlineStatusConcluded && !read(r)
+		return !cleared && r.Status == string(assistantwire.OutlineStatusConcluded) && !read(r)
 	case assistantwire.OutlineViewRead:
 		return !cleared && read(r)
 	case assistantwire.OutlineViewActiveBlocked:
-		return !cleared && r.Status != assistantwire.OutlineStatusConcluded
+		return !cleared && r.Status != string(assistantwire.OutlineStatusConcluded)
 	default:
 		return !cleared
 	}
@@ -153,14 +139,15 @@ func NormalizeGroupBy(v string, oneDirection bool) string {
 func toWire(r db.OutlineNodeRow) assistantwire.OutlineNode {
 	n := assistantwire.OutlineNode{
 		ID: assistantwire.OutlineNodeID(r.ID), DirectionID: wireids.ConversationID(r.DirectionID), ParentID: assistantwire.OutlineNodeID(r.ParentID), SortOrder: r.SortOrder,
-		ActivityDate: r.ActivityDate.Format(time.DateOnly), Kind: r.Kind, SourceKind: r.SourceKind, Title: r.Title,
-		Summary: r.Summary, Status: r.Status, SourceConversationID: wireids.ConversationID(r.SourceConversationID),
+		ActivityDate: r.ActivityDate.Format(time.DateOnly), Kind: assistantwire.OutlineNodeKind(r.Kind),
+		SourceKind: assistantwire.OutlineSourceKind(r.SourceKind), Title: r.Title, Summary: r.Summary,
+		Status: assistantwire.OutlineNodeStatus(r.Status), SourceConversationID: wireids.ConversationID(r.SourceConversationID),
 		SourceMessageAnchor: r.SourceMessageAnchor, SourceTodoID: wireids.TodoID(r.SourceTodoID), Revision: r.Revision,
-		ClearedAt: r.ClearedAt, UserAdded: r.UserAdded, UserLocked: r.UserLocked, UpdatedAt: r.UpdatedAt,
+		Cleared: r.ClearedAt != nil, ClearedAt: timeOf(r.ClearedAt), UserAdded: r.UserAdded, UserLocked: r.UserLocked, UpdatedAt: r.UpdatedAt,
 	}
 	if isLeaf(r.Kind) {
 		n.Read = read(r)
-		n.AckedAt = r.AckedAt
+		n.AckedAt = timeOf(r.AckedAt)
 	}
 	return n
 }

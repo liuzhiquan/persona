@@ -161,3 +161,27 @@ func (a *listAnswer) sinceMetadata(key string) []byte {
 	}
 	return s.topJSON()
 }
+
+// inboxStoredSourceMerge reads only the managers' source-presence facts.
+// A partial list cannot establish that an archive is empty.
+func inboxStoredSourceMerge(key string, answers []listAnswer) map[string]json.RawMessage {
+	if key != "items" {
+		return nil
+	}
+	return inboxdelta.StoredSources(len(answers), func(i int) (json.RawMessage, bool) {
+		a := &answers[i]
+		if !a.ok() {
+			return nil, false
+		}
+		s, use := a.rawScan(key)
+		if use == scanDecode {
+			return nil, bytes.Contains(a.body, []byte(`"stored_sources"`))
+		}
+		for _, member := range s.members {
+			if string(member.key) == "stored_sources" {
+				return member.val, true
+			}
+		}
+		return nil, false
+	})
+}

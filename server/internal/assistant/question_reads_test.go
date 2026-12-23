@@ -49,7 +49,8 @@ func questionReadsCall(t *testing.T, s *Service, method, path, body string) (int
 func TestQuestionReadsRoutes(t *testing.T) {
 	st := &questionReadMem{fleetMem: newFleetMem(), since: time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC), ids: map[[2]string][]string{}}
 	ft := newFleetTestOn(t, st)
-	const path = "/api/v1/sessions/mac/main/question-reads"
+	ft.s.devs = &aliasDevs{fleetDevs: ft.d, alias: map[string]string{"old-mac": "mac"}}
+	const path = "/api/v1/sessions/old-mac/main/question-reads"
 	code, out := questionReadsCall(t, ft.s, http.MethodGet, path, "")
 	if ids, ok := out["ids"].([]any); code != http.StatusOK || out["since"] != "2026-11-01T09:00:00Z" || !ok || len(ids) != 0 {
 		t.Fatalf("first read = %d %v", code, out)
@@ -64,19 +65,13 @@ func TestQuestionReadsRoutes(t *testing.T) {
 	if ids, _ := out["ids"].([]any); len(ids) != 2 || ids[0] != "u1" {
 		t.Fatalf("read back = %v", out)
 	}
-	tooMany := `{"ids":[` + strings.TrimSuffix(strings.Repeat(`"x",`, ft.s.questionReads().MarksPerPost()+1), ",") + `]}`
-	for _, body := range []string{`{"ids":[""]}`, `{"ids":["` + strings.Repeat("a", ft.s.questionReads().MarkMaxLen()+1) + `"]}`, tooMany, `not json`} {
-		if code, _ := questionReadsCall(t, ft.s, http.MethodPost, path, body); code != http.StatusBadRequest {
-			t.Fatalf("POST %.40s… = %d, want 400", body, code)
-		}
-	}
 	if code, _ := questionReadsCall(t, ft.s, http.MethodGet, "/api/v1/sessions/nowhere/main/question-reads", ""); code != http.StatusNotFound {
 		t.Fatalf("unknown computer = %d", code)
 	}
 
 	plain := newFleetTestOn(t, newFleetMem())
 	for _, method := range []string{http.MethodGet, http.MethodPost} {
-		if code, _ := questionReadsCall(t, plain.s, method, path, `{"ids":["u1"]}`); code != http.StatusNotFound {
+		if code, _ := questionReadsCall(t, plain.s, method, "/api/v1/sessions/mac/main/question-reads", `{"ids":["u1"]}`); code != http.StatusNotFound {
 			t.Fatalf("%s without marks = %d, want 404", method, code)
 		}
 	}

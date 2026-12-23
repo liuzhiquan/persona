@@ -30,6 +30,11 @@ class HttpTasksApiTest {
         }, kotlinx.coroutines.flow.MutableStateFlow(if (lookup) setOf("sessions_lookup") else emptySet()))
     }
 
+    /** A successful read-only Core detail used to resolve an unknown id before its first write. */
+    private fun taskDetail(id: String) = MockResponse().setBody(
+        """{"task":{"id":"$id","title":"Known task","item_type":"task"}}""",
+    )
+
     @Test fun lnModeAndInterceptsUseThePushRoutesAndSkipMalformedRows() = runBlocking {
         MockWebServer().use { server ->
             server.enqueue(MockResponse().setBody("""{"enabled":true}"""))
@@ -166,17 +171,24 @@ class HttpTasksApiTest {
 
     @Test fun seenAndUndoUseTheExactTodoRouteAndAnswer() = runBlocking {
         MockWebServer().use { server ->
-            server.enqueue(MockResponse().setBody("""{"todo":{"id":"todo/one","title":"Release notes","seen_at":"2026-11-05T09:31:00Z"}}"""))
+            server.enqueue(taskDetail("todo/one"))
+            server.enqueue(MockResponse().setBody("""{"task":{"id":"todo/one","title":"Release notes","seen_at":"2026-11-05T09:31:00Z"}}"""))
             val seen = api(server).setTodoSeen("todo/one", true)
+            val resolve = server.takeRequest()
+            assertEquals("GET", resolve.method)
+            assertEquals("/api/v1/tasks/todo%2Fone", resolve.path)
             val put = server.takeRequest()
             assertEquals("PUT", put.method)
-            assertEquals("/api/v1/todos/todo%2Fone/seen", put.path)
+            assertEquals("/api/v1/tasks/todo%2Fone/seen", put.path)
             assertEquals("2026-11-05T09:31:00Z", seen.seenAt)
-            server.enqueue(MockResponse().setBody("""{"todo":{"id":"todo/one","title":"Release notes"}}"""))
+            // A fresh API instance resolves the unknown id again; the second detail has no seen mark to carry over.
+            server.enqueue(taskDetail("todo/one"))
+            server.enqueue(MockResponse().setBody("""{"task":{"id":"todo/one","title":"Release notes"}}"""))
             val unseen = api(server).setTodoSeen("todo/one", false)
+            assertEquals("GET", server.takeRequest().method)
             val delete = server.takeRequest()
             assertEquals("DELETE", delete.method)
-            assertEquals("/api/v1/todos/todo%2Fone/seen", delete.path)
+            assertEquals("/api/v1/tasks/todo%2Fone/seen", delete.path)
             assertNull(unseen.seenAt)
         }
     }
@@ -510,8 +522,12 @@ class HttpTasksApiTest {
 
     @Test fun removeDeletesTheTodo() = runBlocking {
         MockWebServer().use { server ->
+            server.enqueue(taskDetail("todo_1"))
             server.enqueue(MockResponse().setBody("""{"ok":true}"""))
             api(server).removeTask("todo_1")
+            val resolve = server.takeRequest()
+            assertEquals("GET", resolve.method)
+            assertEquals("/api/v1/tasks/todo_1", resolve.path)
             val req = server.takeRequest()
             assertEquals("DELETE", (req.method).zhAny())
             assertEquals("/api/v1/tasks/todo_1", (req.path).zhAny())
@@ -521,87 +537,103 @@ class HttpTasksApiTest {
     // #2045: a moved to-do sends only the field it is due by; the hub clears the other.
     @Test fun movingADueDateSendsOnlyTheMomentOrTheDay() = runBlocking {
         MockWebServer().use { server ->
-            server.enqueue(MockResponse().setBody("""{"todo":{"id":"t1","title":"Book the flight","due_at":"2026-11-19T10:00:00Z"}}"""))
-            server.enqueue(MockResponse().setBody("""{"todo":{"id":"t1","title":"Book the flight","due_date":"2026-11-19"}}"""))
-            val at = api(server).setTodoDue("t1", persona.core.contracts.TodoDue.At(java.time.Instant.parse("2026-11-19T10:00:00Z")))
+            val tasksApi = api(server)
+            server.enqueue(taskDetail("t1"))
+            server.enqueue(MockResponse().setBody("""{"task":{"id":"t1","title":"Book the flight","due_at":"2026-11-19T10:00:00Z"}}"""))
+            val at = tasksApi.setTodoDue("t1", persona.core.contracts.TodoDue.At(java.time.Instant.parse("2026-11-19T10:00:00Z")))
+            val resolve = server.takeRequest()
+            assertEquals("GET", resolve.method)
+            assertEquals("/api/v1/tasks/t1", resolve.path)
             val atReq = server.takeRequest()
             assertEquals("PATCH", atReq.method)
-            assertEquals("/api/v1/todos/t1", atReq.path)
+            assertEquals("/api/v1/tasks/t1", atReq.path)
             assertEquals("""{"due_at":"2026-11-19T10:00:00Z"}""", atReq.body.readUtf8())
             assertEquals("2026-11-19T10:00:00Z", at.dueAt)
-            val day = api(server).setTodoDue("t1", persona.core.contracts.TodoDue.Day(java.time.LocalDate.parse("2026-11-19")))
+            // The preceding write established the domain, so the second patch needs no detail probe.
+            server.enqueue(MockResponse().setBody("""{"task":{"id":"t1","title":"Book the flight","due_date":"2026-11-19"}}"""))
+            val day = tasksApi.setTodoDue("t1", persona.core.contracts.TodoDue.Day(java.time.LocalDate.parse("2026-11-19")))
             assertEquals("""{"due_date":"2026-11-19"}""", server.takeRequest().body.readUtf8())
             assertEquals("2026-11-19", day.dueDate)
             assertNull(day.dueAt)
+            assertEquals(3, server.requestCount)
         }
     }
 
     // #4200: a to-do made on the calendar is due where it was tapped, by the moment or the day; without one, neither is sent.
     @Test fun aNewTodoCarriesTheDueDateItWasMadeWith() = runBlocking {
         MockWebServer().use { server ->
-            repeat(3) { server.enqueue(MockResponse().setBody("""{"todo":{"id":"t$it","title":"Call the bank"}}""")) }
+            repeat(3) { server.enqueue(MockResponse().setBody("""{"task":{"id":"t$it","title":"Call the bank"}}""")) }
             api(server).createTodo("Call the bank", due = persona.core.contracts.TodoDue.At(java.time.Instant.parse("2026-11-19T06:30:00Z")))
             val atReq = server.takeRequest()
             assertEquals("POST", atReq.method)
-            assertEquals("/api/v1/todos", atReq.path)
+            assertEquals("/api/v1/tasks", atReq.path)
             assertEquals("""{"title":"Call the bank","notes":"","due_at":"2026-11-19T06:30:00Z"}""", atReq.body.readUtf8())
             api(server).createTodo("Call the bank", due = persona.core.contracts.TodoDue.Day(java.time.LocalDate.parse("2026-11-19")))
-            assertEquals("""{"title":"Call the bank","notes":"","due_date":"2026-11-19"}""", server.takeRequest().body.readUtf8())
+            val dayReq = server.takeRequest()
+            assertEquals("/api/v1/tasks", dayReq.path)
+            assertEquals("""{"title":"Call the bank","notes":"","due_date":"2026-11-19"}""", dayReq.body.readUtf8())
             api(server).createTodo("Call the bank")
-            assertEquals("""{"title":"Call the bank","notes":""}""", server.takeRequest().body.readUtf8())
+            val plainReq = server.takeRequest()
+            assertEquals("/api/v1/tasks", plainReq.path)
+            assertEquals("""{"title":"Call the bank","notes":""}""", plainReq.body.readUtf8())
         }
     }
 
     @Test fun directCompletionOnlyPatchesDoneAndDecodesTheUserCompletionReceipt() = runBlocking {
         MockWebServer().use { server ->
-            server.enqueue(MockResponse().setBody("""{"todo":{"id":"todo/one","title":"Review the sample release","done_at":"2026-11-04T10:00:00Z"}}"""))
+            server.enqueue(taskDetail("todo/one"))
+            server.enqueue(MockResponse().setBody("""{"task":{"id":"todo/one","title":"Review the sample release","done_at":"2026-11-04T10:00:00Z"}}"""))
             val completed = api(server).patchTodo("todo/one", done = true)
+            val resolve = server.takeRequest()
+            assertEquals("GET", resolve.method)
+            assertEquals("/api/v1/tasks/todo%2Fone", resolve.path)
             val request = server.takeRequest()
             assertEquals("PATCH", request.method)
-            assertEquals("/api/v1/todos/todo%2Fone", request.path)
+            assertEquals("/api/v1/tasks/todo%2Fone", request.path)
             assertEquals("""{"done":true}""", request.body.readUtf8())
             assertEquals("todo/one", completed.id)
             assertTrue(completed.isDone)
             assertNull(completed.doneBy)
             assertNull(completed.doneReason)
             assertNull(completed.ask)
-            assertEquals(1, server.requestCount)
+            assertEquals(2, server.requestCount)
         }
     }
 
     @Test fun createPatchDeleteAndLinkTodo() = runBlocking {
         MockWebServer().use { server ->
-            server.enqueue(MockResponse().setBody("""{"todo":{"id":"todo_new","title":"测试待办","notes":"说明","agents":[]}}"""))
-            val created = api(server).createTodo("测试待办", "说明")
+            val tasksApi = api(server)
+            server.enqueue(MockResponse().setBody("""{"task":{"id":"todo_new","title":"测试待办","notes":"说明","agents":[]}}"""))
+            val created = tasksApi.createTodo("测试待办", "说明")
             val createReq = server.takeRequest()
             assertEquals("POST", (createReq.method).zhAny())
-            assertEquals("/api/v1/todos", (createReq.path).zhAny())
+            assertEquals("/api/v1/tasks", (createReq.path).zhAny())
             assertEquals("todo_new", (created.id).zhAny())
             assertEquals("测试待办", (created.title).zhAny())
             assertEquals("说明", (created.notes).zhAny())
 
-            server.enqueue(MockResponse().setBody("""{"todo":{"id":"todo_new","title":"新标题","done_at":"2026-11-04T10:00:00Z","agents":[]}}"""))
-            val patched = api(server).patchTodo("todo_new", title = "新标题", done = true)
+            server.enqueue(MockResponse().setBody("""{"task":{"id":"todo_new","title":"新标题","done_at":"2026-11-04T10:00:00Z","agents":[]}}"""))
+            val patched = tasksApi.patchTodo("todo_new", title = "新标题", done = true)
             val patchReq = server.takeRequest()
             assertEquals("PATCH", (patchReq.method).zhAny())
-            assertEquals("/api/v1/todos/todo_new", (patchReq.path).zhAny())
+            assertEquals("/api/v1/tasks/todo_new", (patchReq.path).zhAny())
             assertEquals("新标题", (patched.title).zhAny())
             assertTrue(patched.isDone)
 
             server.enqueue(MockResponse().setBody("""{"ok":true}"""))
-            api(server).linkTodoAgent("todo_new", "m1", "s1")
+            tasksApi.linkTodoAgent("todo_new", "m1", "s1")
             val linkReq = server.takeRequest()
             assertEquals("PUT", (linkReq.method).zhAny())
             assertEquals("/api/v1/tasks/todo_new/agents/m1/s1", (linkReq.path).zhAny())
 
             server.enqueue(MockResponse().setBody("""{"ok":true}"""))
-            api(server).unlinkTodoAgent("todo_new", "m1", "s1")
+            tasksApi.unlinkTodoAgent("todo_new", "m1", "s1")
             val unlinkReq = server.takeRequest()
             assertEquals("DELETE", (unlinkReq.method).zhAny())
             assertEquals("/api/v1/tasks/todo_new/agents/m1/s1", (unlinkReq.path).zhAny())
 
             server.enqueue(MockResponse().setBody("""{"ok":true}"""))
-            api(server).deleteTodo("todo_new")
+            tasksApi.deleteTodo("todo_new")
             val deleteReq = server.takeRequest()
             assertEquals("DELETE", (deleteReq.method).zhAny())
             assertEquals("/api/v1/tasks/todo_new", (deleteReq.path).zhAny())
@@ -747,16 +779,25 @@ class HttpTasksApiTest {
         MockWebServer().use { server ->
             val tasksApi = api(server)
 
-            // 404 without task_repositories_not_found falls back to null (older hub).
+            // Resolve the repository task once: unknown ids are read before a workspace or legacy request.
+            server.enqueue(taskDetail("todo_1"))
+            // 404 without task_repositories_not_found falls back through the legacy twin to null (older hub).
+            server.enqueue(MockResponse().setResponseCode(404).setBody("""{"error":"not found"}"""))
             server.enqueue(MockResponse().setResponseCode(404).setBody("""{"error":"not found"}"""))
             assertNull(tasksApi.todoRepositories("todo_1"))
-            server.takeRequest()
+            val resolve = server.takeRequest()
+            assertEquals("GET", resolve.method)
+            assertEquals("/api/v1/tasks/todo_1", resolve.path)
+            assertEquals("/api/v1/modules/task-workspace/tasks/todo_1/repositories", server.takeRequest().path)
+            assertEquals("/api/v1/todos/todo_1/repositories", server.takeRequest().path)
 
             // 404 WITH code task_repositories_not_found rethrows as HubFailure.
+            server.enqueue(taskDetail("todo_gone"))
             server.enqueue(MockResponse().setResponseCode(404).setBody("""{"code":"task_repositories_not_found","error":"no such todo"}"""))
             val missing = runCatching { tasksApi.todoRepositories("todo_gone") }.exceptionOrNull() as HubFailure
             assertEquals("task_repositories_not_found", missing.code)
-            server.takeRequest()
+            assertEquals("/api/v1/tasks/todo_gone", server.takeRequest().path)
+            assertEquals("/api/v1/modules/task-workspace/tasks/todo_gone/repositories", server.takeRequest().path)
 
             // 200 GET decodes full TaskRepositorySet including requested_ref, snapshot, links, and link_kinds.
             server.enqueue(MockResponse().setBody("""{
@@ -784,7 +825,7 @@ class HttpTasksApiTest {
             assertEquals("app", set.repositories.single().directoryAlias)
             assertEquals("branch", set.repositories.single().requestedRef.kind)
             assertEquals("Fix bug", set.repositories.single().links.single().title)
-            server.takeRequest()
+            assertEquals("/api/v1/modules/task-workspace/tasks/todo_1/repositories", server.takeRequest().path)
 
             // PUT /repositories emits strictly non-null JSON with dual CAS and exclusive url vs kind+number.
             server.enqueue(MockResponse().setBody("""{"schema_version":1,"manager":"work","todo_id":"todo_1","revision":4,"repositories":[]}"""))
@@ -807,7 +848,7 @@ class HttpTasksApiTest {
             assertEquals(4L, updated.revision)
             val putReq = server.takeRequest()
             assertEquals("PUT", putReq.method)
-            assertEquals("/api/v1/todos/todo_1/repositories", putReq.path)
+            assertEquals("/api/v1/modules/task-workspace/tasks/todo_1/repositories", putReq.path)
             val putRaw = putReq.body.readUtf8()
             assertFalse("Payload must never contain JSON null: $putRaw", putRaw.contains("null"))
             val putObj = persona.core.contracts.JsonCodec.parseToJsonElement(putRaw) as kotlinx.serialization.json.JsonObject
@@ -834,7 +875,7 @@ class HttpTasksApiTest {
             )).revision)
             val linksReq = server.takeRequest()
             assertEquals("PUT", linksReq.method)
-            assertEquals("/api/v1/todos/todo_1/repositories/repo_1/links", linksReq.path)
+            assertEquals("/api/v1/modules/task-workspace/tasks/todo_1/repositories/repo_1/links", linksReq.path)
             assertFalse(linksReq.body.readUtf8().contains("null"))
 
             // TodoPRStatus decodes title alongside existing status fields.
@@ -1188,6 +1229,12 @@ class HttpTasksApiTest {
                 },
             )
 
+            // Prime t_1 as a known Core task so the delete cases below reach the write directly instead of spending
+            // their one queued response on read-only domain resolution.
+            server.enqueue(taskDetail("t_1"))
+            assertEquals("t_1", tasksApi.todo("t_1")?.id)
+            assertEquals("/api/v1/tasks/t_1", server.takeRequest().path)
+
             for (c in cases) {
                 val before = server.requestCount
                 val codeField = c.code?.let { ",\"code\":\"$it\"" } ?: ""
@@ -1447,10 +1494,14 @@ class HttpTasksApiTest {
             assertEquals("/api/v1/tasks/t_1/decisions", server.takeRequest().path)
             assertEquals("/api/v1/todos/t_1/decisions", server.takeRequest().path)
 
-            // DELETE task.
+            // DELETE task: resolve the unknown id read-only, then the router miss -> one legacy twin.
+            server.enqueue(taskDetail("t_1"))
             server.enqueue(MockResponse().setResponseCode(404).setBody("Not Found"))
             server.enqueue(MockResponse().setBody("""{"ok":true}"""))
             tasksApi.deleteTodo("t_1")
+            val deleteResolve = server.takeRequest()
+            assertEquals("GET", deleteResolve.method)
+            assertEquals("/api/v1/tasks/t_1", deleteResolve.path)
             val deletePrimary = server.takeRequest()
             assertEquals("DELETE", deletePrimary.method)
             assertEquals("/api/v1/tasks/t_1", deletePrimary.path)
@@ -1486,8 +1537,12 @@ class HttpTasksApiTest {
             MockWebServer().use { server ->
                 val tasksApi = api(server)
 
+                server.enqueue(taskDetail("t_owner"))
                 server.enqueue(MockResponse().setBody("""{"ok":true}"""))
                 tasksApi.deleteTodo("t_owner")
+                val resolveReq = server.takeRequest()
+                assertEquals("/api/v1/tasks/t_owner", resolveReq.path)
+                assertEquals("mgr-owner", resolveReq.getHeader("X-Persona-Manager"))
                 val deleteReq = server.takeRequest()
                 assertEquals("/api/v1/tasks/t_owner", deleteReq.path)
                 assertEquals("mgr-owner", deleteReq.getHeader("X-Persona-Manager"))

@@ -7,9 +7,12 @@ import (
 	"encoding/json"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/fleetlive"
+	"github.com/nwverse/persona/server/internal/assistant/kernel/assembly"
+	"github.com/nwverse/persona/server/internal/assistant/ports"
 	"github.com/nwverse/persona/server/internal/assistant/traytell"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/domainkit/opt"
@@ -26,6 +29,61 @@ import (
 // keys and held reasons. This file adds the view's place in this run: its epoch, rev, as_of and
 // build, and when it is told. The view's to-dos count is the to-do list's own (countsTodos): the counts
 // GET /api/v1/todos answers, kept from the last whole-list read.
+
+// sessionTitle is an agent's title for people before it is clipped (task_close_work.go).
+var sessionTitle = fleetlive.SessionTitle
+
+// liveState is what the live loop's rounds keep in the root: the counts view's and the trays' tellers, and the
+// lazily made fleet-live component.
+type liveState struct {
+	component atomic.Pointer[fleetlive.Component]
+
+	mu         sync.Mutex
+	countsTold bool
+	counts     countsTeller
+	trays      traytell.Teller
+}
+
+func (s *Service) fleetLive() *fleetlive.Component {
+	l := &s.fleet.live
+	if c := l.component.Load(); c != nil {
+		return c
+	}
+	l.component.CompareAndSwap(nil, assembly.NewFleetLive(s, assembly.FleetLivePorts{
+		Computers: func() ports.Devices { return s.devs },
+		Cutoffs:   func() map[[2]string]time.Time { return s.supersededCutoffs() },
+		DecoratedInto: func(machine string, buf []proto.Session, cutoffs map[[2]string]time.Time) []proto.Session {
+			return s.decoratedInto(machine, buf, inventoryOption{round: &roundCutoffs{m: cutoffs}})
+		},
+		FleetMachines: func() []fleetlive.Machine {
+			machines := s.fleetMachines()
+			out := make([]fleetlive.Machine, len(machines))
+			for i, m := range machines {
+				out[i] = fleetlive.NewMachine(m.ID, m.Name)
+			}
+			return out
+		},
+		FleetOn: s.fleetOn,
+		ForgetCountsTold: func() {
+			l.mu.Lock()
+			l.countsTold = false
+			l.mu.Unlock()
+		},
+		HideAgentIntroducedUnread: s.hideAgentIntroducedUnread,
+		Hub:                       func() ports.Hub { return s.hub },
+		MachineName:               s.machineName,
+		MutedAs:                   s.mutedAs,
+		PruneRemovedFoldMachines:  s.pruneRemovedFoldMachines,
+		TellCounts:                s.tellCounts,
+		TellTrays:                 s.tellTrays,
+		TodoCounts:                l.counts.todos.kept,
+		TurnStarts:                func() func(key string) time.Time { return s.turnsBook().StartOf },
+		VisiblePendingCards: func(cutoffs map[[2]string]time.Time) ([]proto.Interaction, map[string]bool) {
+			return s.visiblePendingCards(inventoryOption{round: &roundCutoffs{m: cutoffs}})
+		},
+	}))
+	return l.component.Load()
+}
 
 // countsTeller is what the live loop keeps of the counts view between rounds: this run's epoch, the rev of the last
 // view made, its counts and totals as JSON (to tell a new view from a repeat) and the view as told. A view goes up a

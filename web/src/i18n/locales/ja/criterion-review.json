@@ -3,7 +3,7 @@
   "acceptance_return_short": "差戻し",
   "acceptance_met": "満たしている",
   "acceptance_missing": "満たしていない",
-  "acceptance_open": "証拠不足",
+  "acceptance_open": "確認待ち",
   "acceptance_unchecked": "未確認",
   "acceptance_agent": "Agent の報告",
   "acceptance_supervisor": "監督者が確認",

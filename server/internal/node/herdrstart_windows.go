@@ -3,9 +3,9 @@ package node
 import (
 	"context"
 
-	termherdr "github.com/nwverse/persona/server/internal/agentexec/termhost/herdr"
 	"github.com/nwverse/persona/server/internal/herdr"
 	"github.com/nwverse/persona/server/internal/host"
+	termherdr "github.com/nwverse/persona/server/internal/node/agentexec/termhost/herdr"
 )
 
 // Herdr's server is not started on Windows; the platform stub lives in

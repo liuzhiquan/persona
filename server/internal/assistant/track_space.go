@@ -6,19 +6,15 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/assistant/exttools"
 	"github.com/nwverse/persona/server/internal/assistant/spaceprofile/spaceprofileadapt"
-	"github.com/nwverse/persona/server/internal/assistant/trackdispatch"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
+	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
-
-// A track's own directory (#13472, docs/assistant/health.md "Tracks and kinds"): a track whose template is space has
-// one on the assistant's machine, tracks/<slug> in the state directory, with its SPACE.md, inbox/, recordings/ and
-// .space/. The manager names it on assistant.prepare (space); the node writes the first SPACE.md and the instructions,
-// this baseline followed by the SPACE.md it reads there. The health space keeps its own directory and template.
 
 // The state block of a SPACE.md: what Persona keeps there, between these two lines (prompts/assistant/space_md.md).
 const (
@@ -26,9 +22,7 @@ const (
 	spaceStateEnd   = "<!-- persona:managed:state:end -->"
 )
 
-// spaceTrack is registered track slug when it has a directory of its own here: not the health space (its own), not
-// archived, its template space, its directory in this manager's tracks directory (tracks/<slug>), where every
-// process tells its conversations from the path alone.
+// spaceTrack is an active, non-health space in this manager's tracks directory.
 func (s *Service) spaceTrack(ctx context.Context, slug string) (trackEntry, bool) {
 	e, ok := s.trackEntryOf(ctx, slug)
 	if !ok || e.Builtin || e.Archived || e.Config.Template != trackTemplateSpace || !identity.TrackDirOf(e.DirName, s.id) {
@@ -37,7 +31,34 @@ func (s *Service) spaceTrack(ctx context.Context, slug string) (trackEntry, bool
 	return e, true
 }
 
-// spaceTracks are the slugs of the tracks with a directory of their own here (spaceTrack), by slug.
+// spaceExtensionBinding returns the durable claim pinned when the space was created; the manager verifies it.
+func (s *Service) spaceExtensionBinding(ctx context.Context, space string) (exttools.SpaceBinding, bool) {
+	e, ok := s.spaceTrack(ctx, space)
+	if !ok || e.BoundExtension == "" || e.BoundInstallation == "" {
+		return exttools.SpaceBinding{}, false
+	}
+	k, ok := s.trackKinds(ctx).Find(e.Kind)
+	if !ok || !k.OwnedBy(e.BoundExtension) {
+		return exttools.SpaceBinding{}, false
+	}
+	return exttools.SpaceBinding(connector.NewSpaceBinding(space, e.Kind, e.BoundExtension, e.BoundInstallation)), true
+}
+
+func (s *Service) verifySpaceExtension(ctx context.Context, space, extension string) bool {
+	b, ok := s.spaceExtensionBinding(ctx, space)
+	v, verifier := s.ext.(exttools.SpaceBinder)
+	return ok && verifier && (extension == "" || b.Extension() == extension) && v.VerifySpaceExtension(ctx, b)
+}
+
+func (s *Service) extensionSpaceCall(ctx context.Context, machine, session string) (string, bool, exttools.SpaceBinding) {
+	space, known := s.callerSpaceKnown(ctx, machine, session, false)
+	if machine == "" && session == "" {
+		known = true
+	}
+	binding, _ := s.spaceExtensionBinding(ctx, space)
+	return space, known, binding
+}
+
 func (s *Service) spaceTracks(ctx context.Context) []string {
 	var out []string
 	for _, e := range s.tracks(ctx) {
@@ -49,19 +70,14 @@ func (s *Service) spaceTracks(ctx context.Context) []string {
 	return out
 }
 
-// trackRel is track e's directory on a machine, relative to its home (node assistant.prepare), spelled as
-// assistantRel is.
 func trackRel(e trackEntry) string { return path.Join(compat.StateDir, e.DirName) }
 
-// trackSpaceNode: machine's node keeps a track's directory (nodeproto.TrackSpaces).
 func (s *Service) trackSpaceNode(machine string) bool {
 	nodes, ok := s.logicalHistory().PhysicalDevices().(nodeAnnouncer)
 	return ok && nodes.NodeAnnounced(machine, nodeproto.TrackSpaces)
 }
 
-// spaceClaudeMD is the baseline of track e's instructions on machine here (prompts/assistant/space_claude_md.md); the
-// node follows it with the track's SPACE.md. workGuide: the form that points to the native persona-work skill, which
-// the node uses once that skill is in the track's directory (prepareSpaceIf's work_guide_md).
+// spaceClaudeMD is the space baseline the node follows with the track's SPACE.md.
 func (s *Service) spaceClaudeMD(ctx context.Context, here string, e trackEntry, workGuide bool) string {
 	hello := s.hello(ctx)
 	d := prompts.AssistantSpaceClaudeMD{AutoCompact: s.automaticCompactPolicy(ctx, answerLanguage(hello.Locale)), Owner: strings.TrimSpace(hello.Owner), Assistant: hello.AssistantName, Title: oneLine(e.Title), DirName: e.DirName,
@@ -81,13 +97,9 @@ func (s *Service) spaceClaudeMD(ctx context.Context, here string, e trackEntry, 
 	return prompts.RenderAssistantSpaceClaudeMD(d)
 }
 
-// initialSpaceMD is track e's first SPACE.md, in the owner's language (prompts/assistant/space_md.md).
+// initialSpaceMD is track e's first SPACE.md, in the owner's language.
 func (s *Service) initialSpaceMD(ctx context.Context, e trackEntry) string {
-	title := oneLine(e.Title)
-	if title == "" {
-		title = e.Slug
-	}
-	return prompts.RenderAssistantSpaceMD(prompts.AssistantSpaceMD{Lang: directionLang(s.lang(ctx)), Title: title})
+	return prompts.RenderInitialSpaceMD(directionLang(s.lang(ctx)), e.Title, e.Slug)
 }
 
 // prepareTrackSoon initializes new documents even when no computer is online.
@@ -114,8 +126,4 @@ func (s *Service) spaceConversationDispatch(ctx context.Context, space string) *
 		return t.Config.Dispatch
 	}
 	return nil
-}
-
-func (s *Service) spaceDispatchDefaults(ctx context.Context, space string) assistantwire.LaunchDefaultsInput {
-	return trackdispatch.LaunchDefaults(s.spaceConversationDispatch(ctx, space))
 }

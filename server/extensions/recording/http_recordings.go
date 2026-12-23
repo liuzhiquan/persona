@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/kbdoc"
+	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/extensions/recording/docwriter"
 	"github.com/nwverse/persona/server/extensions/recording/livealgo"
 	recwire "github.com/nwverse/persona/server/extensions/recording/materialalgo/wire"
@@ -54,17 +55,17 @@ func (a *recordingAPI) routes() {
 	a.mux.HandleFunc("POST "+root+"/{id}/minutes/todos", capabilityUnavailable("task_creation"))
 	a.mux.HandleFunc("PUT "+root+"/{id}/title", a.handleRename)
 	a.mux.HandleFunc("POST "+root+"/{id}/segments", a.handleAppend)
-	a.mux.HandleFunc("POST "+root+"/{id}/live", capabilityUnavailable("live_projection"))
-	a.mux.HandleFunc("GET "+root+"/{id}/live", capabilityUnavailable("live_projection"))
+	a.mux.HandleFunc("POST "+root+"/{id}/live", a.handleLiveAppend)
+	a.mux.HandleFunc("GET "+root+"/{id}/live", a.handleLiveGet)
 	a.mux.HandleFunc("POST "+root+"/{id}/ask", capabilityUnavailable("meeting_answer"))
-	a.mux.HandleFunc("PUT "+root+"/{id}/private", capabilityUnavailable("private_meeting_state"))
+	a.mux.HandleFunc("PUT "+root+"/{id}/private", a.handlePrivate)
 	a.mux.HandleFunc("POST "+root+"/{id}/just-me", capabilityUnavailable("agent_conversation"))
 	a.mux.HandleFunc("POST "+root+"/{id}/followup", capabilityUnavailable("followup_recovery"))
 	a.mux.HandleFunc("POST "+root+"/{id}/handoff", capabilityUnavailable("agent_handoff"))
 	a.mux.HandleFunc("POST "+root+"/{id}/photos", a.handlePhotoAdd)
 	a.mux.HandleFunc("DELETE "+root+"/{id}/photos/{n}", a.handlePhotoDelete)
-	a.mux.HandleFunc("POST "+root+"/{id}/speakers", capabilityUnavailable("speaker_operations"))
-	a.mux.HandleFunc("PUT "+root+"/{id}/speakers/turns", capabilityUnavailable("speaker_turn_import"))
+	a.mux.HandleFunc("POST "+root+"/{id}/speakers", a.handleSpeakersEdit)
+	a.mux.HandleFunc("PUT "+root+"/{id}/speakers/turns", a.handleSpeakerTurnsImport)
 	a.mux.HandleFunc("POST "+root+"/{id}/stop", a.handleStop)
 	a.mux.HandleFunc("POST "+root+"/{id}/keep", capabilityUnavailable("meeting_guard"))
 	a.mux.HandleFunc("PUT "+root+"/{id}/attendance", a.handleAttendance)
@@ -380,6 +381,8 @@ func writeRecordingError(w http.ResponseWriter, err error) {
 		body := newRecordingAPIError("day_full", err.Error())
 		body.Next = full.Next
 		writeJSON(w, http.StatusRequestEntityTooLarge, body)
+	case errors.Is(err, docwriter.ErrRecordingDeleted), docwriter.IsRecordingDeleted(err):
+		writeAPIError(w, http.StatusGone, "recording_deleted", "recording was deleted")
 	case errors.Is(err, docwriter.ErrNotFound), kbdoc.ErrorCodeOf(err) == kbdoc.CodeNotFound:
 		writeAPIError(w, http.StatusNotFound, "recording_not_found", "recording was not found")
 	case errors.Is(err, docwriter.ErrTranscriptExpired):
@@ -421,4 +424,720 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 
 func writeJSONValue(w http.ResponseWriter, value any) error {
 	return json.NewEncoder(w).Encode(value)
+}
+
+// ---- Live projection (POST/GET /{id}/live) ----
+
+const (
+	maxLiveBody      = 1 << 20
+	maxPrivateBody   = 1 << 10
+	maxSpeakersEdit  = 64 << 10
+	maxSpeakersTurns = 2 << 20
+)
+
+type liveDocumentStore interface {
+	ReadRecordingState(context.Context, string) (*docwriter.RecordingState, error)
+	ReadLiveContext(context.Context, string) (*docwriter.LiveContext, error)
+	LiveAppend(context.Context, string, int, []docwriter.LiveSegment) (docwriter.Live, error)
+}
+
+type privateDocumentStore interface {
+	SetPrivate(context.Context, string, bool) (bool, error)
+}
+
+type speakerDocumentStore interface {
+	EditSpeakers(context.Context, string, docwriter.SpeakerEditRequest, string) (*docwriter.SpeakerEditOutcome, error)
+	ImportSpeakerTurns(context.Context, string, docwriter.SpeakerTurnsImportRequest) (bool, error)
+	SpeakerDetail(context.Context, string) (*docwriter.SpeakerDetail, error)
+}
+
+type mediaRevisionReader interface {
+	MediaRevs(context.Context, string) (photos, artifacts int64)
+}
+
+func (a *recordingAPI) liveDocStore(w http.ResponseWriter) (liveDocumentStore, bool) {
+	store, ok := a.app.docs.(liveDocumentStore)
+	if !ok || store == nil {
+		writeAPIError(w, http.StatusServiceUnavailable, "recording_doc_store_unavailable",
+			"the recording document store is not configured for live state")
+		return nil, false
+	}
+	return store, true
+}
+
+func (a *recordingAPI) speakerDocStore(w http.ResponseWriter) (speakerDocumentStore, bool) {
+	store, ok := a.app.docs.(speakerDocumentStore)
+	if !ok || store == nil {
+		writeAPIError(w, http.StatusServiceUnavailable, "recording_doc_store_unavailable",
+			"the recording document store is not configured for speakers")
+		return nil, false
+	}
+	return store, true
+}
+
+// readRawBody reads the request body up to limit bytes in the legacy order.
+func readRawBody(w http.ResponseWriter, r *http.Request, limit int64) ([]byte, bool) {
+	raw, err := io.ReadAll(io.LimitReader(r.Body, limit+1))
+	if err != nil {
+		writeAPIError(w, http.StatusBadRequest, "bad_json", "request body could not be read")
+		return nil, false
+	}
+	if int64(len(raw)) > limit {
+		writeAPIError(w, http.StatusRequestEntityTooLarge, "too_large", "request body exceeds the route's size limit")
+		return nil, false
+	}
+	return raw, true
+}
+
+type attendeeView struct {
+	MachineID string `json:"machine_id"`
+	SessionID string `json:"session_id"`
+	Main      bool   `json:"main,omitempty"`
+}
+
+type liveLine struct {
+	N      int     `json:"n"`
+	Start  float64 `json:"start"`
+	End    float64 `json:"end"`
+	Text   string  `json:"text"`
+	Source string  `json:"source,omitempty"`
+}
+
+type interimView struct {
+	Start float64 `json:"start"`
+	Text  string  `json:"text"`
+}
+
+type askView struct {
+	ID             string                  `json:"id"`
+	Question       string                  `json:"question"`
+	QuestionSource string                  `json:"question_source"`
+	At             *float64                `json:"at,omitempty"`
+	State          string                  `json:"state"`
+	Answer         string                  `json:"answer"`
+	Lang           string                  `json:"lang"`
+	Speak          bool                    `json:"speak"`
+	Sources        []docwriter.AskSource   `json:"sources"`
+	Error          string                  `json:"error,omitempty"`
+	AskedAt        time.Time               `json:"asked_at"`
+	AnsweredAt     *time.Time              `json:"answered_at,omitempty"`
+	Via            string                  `json:"via,omitempty"`
+	Heard          []docwriter.LiveSegment `json:"heard,omitempty"`
+}
+
+func viewAsk(a docwriter.LiveAsk) askView {
+	v := askView{
+		ID: a.ID, Question: a.Question, QuestionSource: a.QuestionSource, At: a.At,
+		State: a.State, Lang: a.Lang, Speak: a.Speak, Sources: []docwriter.AskSource{},
+		AskedAt: a.AskedAt.UTC(), Via: a.Via, Heard: a.Heard,
+	}
+	switch a.State {
+	case "answered":
+		v.Answer = a.Answer
+		v.Sources = append(v.Sources, a.Sources...)
+		v.AnsweredAt = a.AnsweredAt
+	case "failed":
+		v.Error = a.Error
+	}
+	return v
+}
+
+type liveResponse struct {
+	Next             int                          `json:"next"`
+	Attendance       string                       `json:"attendance"`
+	AttendingSession *attendeeView                `json:"attending_session,omitempty"`
+	Fed              int                          `json:"fed"`
+	Problem          string                       `json:"problem,omitempty"`
+	Asks             *[]askView                   `json:"asks,omitempty"`
+	Private          *bool                        `json:"private,omitempty"`
+	Room             *docwriter.RoomView          `json:"room,omitempty"`
+	Followup         *docwriter.FollowupView      `json:"followup,omitempty"`
+	Revs             map[string]int64             `json:"revs,omitempty"`
+	Lines            *[]liveLine                  `json:"lines,omitempty"`
+	More             bool                         `json:"more,omitempty"`
+	Topics           *[]docwriter.LiveTopic       `json:"topics,omitempty"`
+	TopicsAt         *time.Time                   `json:"topics_at,omitempty"`
+	Highlights       *[]docwriter.LiveHighlight   `json:"highlights,omitempty"`
+	HighlightsAt     *time.Time                   `json:"highlights_at,omitempty"`
+	Transcription    *docwriter.TranscriptionView `json:"transcription,omitempty"`
+	Interim          *interimView                 `json:"interim,omitempty"`
+	CanSpeak         bool                         `json:"can_speak,omitempty"`
+	SpeakUnavailable string                       `json:"speak_unavailable,omitempty"`
+}
+
+// buildLiveResponse mirrors the legacy liveView for one read model.
+func (a *recordingAPI) buildLiveResponse(ctx context.Context, id string, lc *docwriter.LiveContext, get bool,
+	asks []askView, from int, hasFrom bool) liveResponse {
+	info := lc.ViewInfo()
+	out := liveResponse{
+		Next: len(lc.Live.Segments), Attendance: info.Attendance, Fed: info.Fed,
+		Private: info.Private, Room: info.Room, Followup: info.Followup,
+		Transcription: info.Transcription,
+	}
+	if get {
+		out.AttendingSession = a.attendingSession(ctx, lc, info)
+		out.Revs = map[string]int64{}
+		for k, v := range info.Revs {
+			out.Revs[k] = v
+		}
+		if reader, ok := a.app.docs.(mediaRevisionReader); ok {
+			photos, artifacts := reader.MediaRevs(ctx, id)
+			if photos > 0 {
+				out.Revs["photos"] = photos
+			}
+			if artifacts > 0 {
+				out.Revs["artifacts"] = artifacts
+			}
+		}
+		asksCopy := asks
+		if asksCopy == nil {
+			asksCopy = []askView{}
+		}
+		out.Asks = &asksCopy
+		topics := lc.Live.Topics
+		if topics == nil {
+			topics = []docwriter.LiveTopic{}
+		}
+		out.Topics = &topics
+		if !lc.Live.TopicsAt.IsZero() {
+			at := lc.Live.TopicsAt
+			out.TopicsAt = &at
+		}
+		highlights := lc.Live.Highlights
+		if highlights == nil {
+			highlights = []docwriter.LiveHighlight{}
+		}
+		out.Highlights = &highlights
+		if !lc.Live.HighlightsAt.IsZero() {
+			at := lc.Live.HighlightsAt
+			out.HighlightsAt = &at
+		}
+		if lc.Transcription != nil && lc.Transcription.Mode == "hub" && a.app.capture != nil {
+			if in := a.app.capture.Interim(id); in != nil && time.Since(in.At) <= 10*time.Second {
+				out.Interim = &interimView{Start: in.Start, Text: in.Text}
+				if in.Rev > 0 {
+					out.Revs["interim"] = in.Rev
+				}
+			}
+		}
+		if hasFrom {
+			segs := make([]livealgo.Segment, len(lc.Live.Segments))
+			for i, sg := range lc.Live.Segments {
+				segs[i] = livealgo.Segment{Start: sg.Start, End: sg.End, Text: sg.Text, Source: sg.Source}
+			}
+			got, more := livealgo.LiveLines(segs, from)
+			lines := make([]liveLine, len(got))
+			for i, ln := range got {
+				lines[i] = liveLine{N: ln.N, Start: ln.Start, End: ln.End, Text: ln.Text, Source: ln.Source}
+			}
+			out.Lines, out.More = &lines, more
+		}
+	} else {
+		// POST …/live still reports the attending session, but carries no asks
+		// or revisions (legacy liveView asks == nil).
+		out.AttendingSession = a.attendingSession(ctx, lc, info)
+	}
+	switch {
+	case info.RoomMeeting:
+		if lc.Live.Full {
+			out.Problem = "live_full"
+		}
+	case !info.Attending:
+	case lc.Live.Full:
+		out.Problem = "live_full"
+	default:
+		out.Problem = lc.Live.Problem
+	}
+	return out
+}
+
+func (a *recordingAPI) attendingSession(ctx context.Context, lc *docwriter.LiveContext, info docwriter.LiveViewInfo) *attendeeView {
+	if info.RoomMeeting || !info.Attending || lc.Meta == nil {
+		return nil
+	}
+	read := a.app.policySnapshot
+	if read == nil && a.app.sessions != nil {
+		read = a.app.sessions.PolicySnapshot
+	}
+	var mainMachine, mainSession string
+	if read != nil {
+		if snap, err := read(ctx, string(lc.Meta.ID)); err == nil && snap.Main != nil {
+			mainMachine, mainSession = snap.Main.MachineID, snap.Main.SessionID
+		}
+	}
+	if s := lc.Meta.AttendingSession; s != nil {
+		v := &attendeeView{MachineID: string(s.MachineID), SessionID: string(s.SessionID)}
+		if mainMachine != "" && mainMachine == v.MachineID && mainSession == v.SessionID {
+			v.Main = true
+		}
+		return v
+	}
+	if mainMachine != "" && mainSession != "" {
+		return &attendeeView{MachineID: mainMachine, SessionID: mainSession, Main: true}
+	}
+	return nil
+}
+
+// filterLiveResponse implements GET …/live?parts= (legacy meetingLiveView.only).
+func filterLiveResponse(view liveResponse, parts []string) map[string]any {
+	out := map[string]any{}
+	revs := map[string]int64{}
+	for _, p := range parts {
+		p = strings.TrimSpace(p)
+		switch p {
+		case "asks":
+			if view.Asks != nil {
+				out[p] = *view.Asks
+			}
+		case "room":
+			if view.Room != nil {
+				out[p] = view.Room
+			}
+			if view.Attendance != "" {
+				out["attendance"] = view.Attendance
+			}
+			if view.CanSpeak {
+				out["can_speak"] = true
+			}
+			if view.SpeakUnavailable != "" {
+				out["speak_unavailable"] = view.SpeakUnavailable
+			}
+		case "private":
+			if view.Private != nil {
+				out[p] = *view.Private
+			}
+		case "followup":
+			if view.Followup != nil {
+				out[p] = view.Followup
+			}
+		case "photos", "artifacts", "speakers":
+			// revision only
+		case "lines":
+			if view.Lines != nil {
+				out[p] = *view.Lines
+				if view.More {
+					out["more"] = true
+				}
+			}
+		case "topics":
+			if view.Topics != nil {
+				out[p] = *view.Topics
+			}
+			if view.TopicsAt != nil {
+				out["topics_at"] = view.TopicsAt
+			}
+		case "highlights":
+			if view.Highlights != nil {
+				out[p] = *view.Highlights
+			}
+			if view.HighlightsAt != nil {
+				out["highlights_at"] = view.HighlightsAt
+			}
+		case "transcription":
+			if view.Transcription != nil {
+				out[p] = view.Transcription
+			}
+		case "interim":
+			if view.Interim != nil {
+				out[p] = view.Interim
+			}
+		default:
+			continue
+		}
+		if rev, ok := view.Revs[p]; ok {
+			revs[p] = rev
+		}
+	}
+	out["revs"] = revs
+	return out
+}
+
+func parseLiveBody(raw []byte) (int, []docwriter.LiveSegment, *recordingAPIError) {
+	var in struct {
+		From     json.RawMessage   `json:"from"`
+		Segments []json.RawMessage `json:"segments"`
+	}
+	if err := json.Unmarshal(raw, &in); err != nil {
+		body := newRecordingAPIError("bad_json", "bad_json: "+err.Error())
+		return 0, nil, &body
+	}
+	from, ok := livealgo.WholeNumber(in.From)
+	if !ok || from < 0 {
+		body := newRecordingAPIError("bad_from", "from must be a whole number of 0 or more")
+		return 0, nil, &body
+	}
+	if len(in.Segments) > docwriter.MaxLiveRequest {
+		body := newRecordingAPIError("too_many_segments", "too_many_segments: too many sentences in one request")
+		return 0, nil, &body
+	}
+	segs := make([]docwriter.LiveSegment, len(in.Segments))
+	for i, rawSeg := range in.Segments {
+		var sg struct {
+			Start json.RawMessage `json:"start"`
+			End   json.RawMessage `json:"end"`
+			Text  json.RawMessage `json:"text"`
+		}
+		if err := json.Unmarshal(rawSeg, &sg); err != nil {
+			body := newRecordingAPIError("bad_json", "bad_json: "+err.Error())
+			return 0, nil, &body
+		}
+		for _, t := range []struct {
+			raw json.RawMessage
+			to  *float64
+		}{{sg.Start, &segs[i].Start}, {sg.End, &segs[i].End}} {
+			if len(t.raw) != 0 && json.Unmarshal(t.raw, t.to) != nil {
+				body := newRecordingAPIError("bad_time", "sentence start/end must be numbers")
+				return 0, nil, &body
+			}
+		}
+		_ = json.Unmarshal(sg.Text, &segs[i].Text)
+	}
+	return int(from), segs, nil
+}
+
+func (a *recordingAPI) handleLiveAppend(w http.ResponseWriter, r *http.Request) {
+	store, ok := a.liveDocStore(w)
+	if !ok {
+		return
+	}
+	raw, ok := readRawBody(w, r, maxLiveBody)
+	if !ok {
+		return
+	}
+	id := r.PathValue("id")
+	state, err := store.ReadRecordingState(r.Context(), id)
+	if err != nil {
+		writeMeetingRouteError(w, err)
+		return
+	}
+	if state == nil {
+		writeAPIError(w, http.StatusNotFound, "recording_not_found", "recording was not found")
+		return
+	}
+	from, segs, bad := parseLiveBody(raw)
+	if bad != nil {
+		writeJSON(w, http.StatusBadRequest, bad)
+		return
+	}
+	l, err := store.LiveAppend(r.Context(), id, from, segs)
+	if err != nil {
+		var gap *docwriter.LiveGapError
+		if errors.As(err, &gap) {
+			body := newRecordingAPIError("live_gap", err.Error())
+			body.Next = gap.Next
+			writeJSON(w, http.StatusConflict, body)
+			return
+		}
+		writeMeetingRouteError(w, err)
+		return
+	}
+	// Publish the projection only after the durable Aux CAS write succeeded.
+	a.app.publishLiveEvent(id, []string{"lines"}, map[string]int64{"lines": int64(len(l.Segments))})
+	lc, err := store.ReadLiveContext(r.Context(), id)
+	if err != nil {
+		writeMeetingRouteError(w, err)
+		return
+	}
+	lc.Live = l
+	view := a.buildLiveResponse(r.Context(), id, lc, false, nil, 0, false)
+	writeJSON(w, http.StatusOK, view)
+}
+
+func (a *recordingAPI) handleLiveGet(w http.ResponseWriter, r *http.Request) {
+	store, ok := a.liveDocStore(w)
+	if !ok {
+		return
+	}
+	id := r.PathValue("id")
+	lc, err := store.ReadLiveContext(r.Context(), id)
+	if err != nil {
+		writeMeetingRouteError(w, err)
+		return
+	}
+	vals, has := r.URL.Query()["from"]
+	from, given, fromOK := livealgo.ParseLiveFrom(vals, has)
+	if !fromOK {
+		writeAPIError(w, http.StatusBadRequest, "bad_from", "from must be a whole number from 0 through 2147483648")
+		return
+	}
+	asks := make([]askView, 0, len(lc.Live.Asks))
+	for _, ask := range lc.Live.Asks {
+		if ask.Captions && ask.State != "answered" {
+			continue // a caption question shows only once answered
+		}
+		asks = append(asks, viewAsk(ask))
+	}
+	view := a.buildLiveResponse(r.Context(), id, lc, true, asks, from, given)
+	if parts := r.URL.Query().Get("parts"); parts != "" {
+		writeJSON(w, http.StatusOK, filterLiveResponse(view, strings.Split(parts, ",")))
+		return
+	}
+	writeJSON(w, http.StatusOK, view)
+}
+
+// writeMeetingRouteError maps the live/private/speaker document failures to the
+// legacy HTTP contract.
+func writeMeetingRouteError(w http.ResponseWriter, err error) {
+	if err == nil {
+		return
+	}
+	var kbErr interface {
+		Code() string
+	}
+	switch {
+	case errors.As(err, &kbErr) && kbErr.Code() == "kb_read_only":
+		writeAPIError(w, http.StatusForbidden, "kb_read_only", "knowledge base is read-only")
+		return
+	case strings.Contains(strings.ToLower(err.Error()), "read-only"):
+		writeAPIError(w, http.StatusForbidden, "kb_read_only", "knowledge base is read-only")
+		return
+	}
+	switch {
+	case errors.Is(err, docwriter.ErrRecordingDeleted), docwriter.IsRecordingDeleted(err):
+		writeAPIError(w, http.StatusGone, "recording_deleted", "recording was deleted")
+	case errors.Is(err, docwriter.ErrNotFound), kbdoc.ErrorCodeOf(err) == kbdoc.CodeNotFound:
+		writeAPIError(w, http.StatusNotFound, "recording_not_found", "recording was not found")
+	case errors.Is(err, docwriter.ErrTranscriptExpired):
+		writeAPIError(w, http.StatusConflict, "transcript_expired", "recording transcript has expired")
+	case errors.Is(err, docwriter.ErrNotMeeting):
+		writeAPIError(w, http.StatusConflict, "not_meeting", "this recording is not a meeting")
+	case errors.Is(err, docwriter.ErrNotAttending):
+		writeAPIError(w, http.StatusConflict, "not_attending", "Persona does not attend this recording")
+	case errors.Is(err, docwriter.ErrHubTranscribes):
+		writeAPIError(w, http.StatusConflict, "hub_transcribes", "the hub transcribes this meeting")
+	case errors.Is(err, docwriter.ErrNotHub):
+		writeAPIError(w, http.StatusConflict, "not_hub", "this recording is not transcribed on the hub")
+	case errors.Is(err, docwriter.ErrTranscriptionFinal):
+		writeAPIError(w, http.StatusConflict, "transcription_final", "the final pass has started")
+	case errors.Is(err, docwriter.ErrRecordingStopped):
+		writeAPIError(w, http.StatusConflict, "recording_stopped", "the recording was stopped by the hub")
+	case errors.Is(err, docwriter.ErrReadOnly):
+		writeAPIError(w, http.StatusForbidden, "kb_read_only", "knowledge base is read-only")
+	case errors.Is(err, docwriter.ErrLiveFull):
+		writeAPIError(w, http.StatusRequestEntityTooLarge, "live_full", "the live log of this recording is full")
+	case errors.Is(err, docwriter.ErrBadLive):
+		writeAPIError(w, http.StatusBadRequest, "bad_recording_request", "invalid live request")
+	case errors.Is(err, docwriter.ErrSpeakersStale):
+		writeAPIError(w, http.StatusConflict, "speakers_stale", "speakers changed; reload and try again")
+	case errors.Is(err, docwriter.ErrSpeakersCleared):
+		writeAPIError(w, http.StatusConflict, "speakers_cleared", "speakers were cleared for this meeting")
+	case errors.Is(err, docwriter.ErrSpeakersTooLarge):
+		writeAPIError(w, http.StatusRequestEntityTooLarge, "too_many_speaker_turns", "too many speaker turns")
+	case errors.Is(err, docwriter.ErrBadSpeakers):
+		writeAPIError(w, http.StatusBadRequest, "bad_speakers", "invalid speaker request")
+	case errors.Is(err, docwriter.ErrOpIDReused), errors.Is(err, docwriter.ErrIdempotencyConflict):
+		writeAPIError(w, http.StatusConflict, "op_id_reused", "operation id was reused with different content")
+	case kbdoc.ErrorCodeOf(err) == kbdoc.CodeConflict, errors.Is(err, docwriter.ErrConflictExhausted):
+		writeAPIError(w, http.StatusConflict, "recording_conflict", "recording revision conflict")
+	case kbdoc.ErrorCodeOf(err) == kbdoc.CodeUnavailable:
+		writeAPIError(w, http.StatusServiceUnavailable, "kb_unavailable", "knowledge base is read-only or unavailable")
+	case kbdoc.ErrorCodeOf(err) == kbdoc.CodeInvalidParams:
+		writeAPIError(w, http.StatusBadRequest, "bad_recording_request", "recording request was rejected")
+	default:
+		writeAPIError(w, http.StatusInternalServerError, "recording_write_failed", "recording operation failed")
+	}
+}
+
+// ---- PUT /{id}/private ----
+
+func (a *recordingAPI) handlePrivate(w http.ResponseWriter, r *http.Request) {
+	raw, ok := readRawBody(w, r, maxPrivateBody)
+	if !ok {
+		return
+	}
+	privStore, ok := a.app.docs.(privateDocumentStore)
+	if !ok || privStore == nil {
+		writeAPIError(w, http.StatusServiceUnavailable, "recording_doc_store_unavailable", "the recording document store is not configured for private state")
+		return
+	}
+	id := r.PathValue("id")
+	if store, ok := a.app.docs.(liveDocumentStore); ok && store != nil {
+		if _, err := store.ReadRecordingState(r.Context(), id); err != nil {
+			writeMeetingRouteError(w, err)
+			return
+		}
+	}
+	var in struct {
+		Private json.RawMessage `json:"private"`
+	}
+	var private bool
+	if json.Unmarshal(raw, &in) != nil || !givenJSON(in.Private) || json.Unmarshal(in.Private, &private) != nil {
+		writeAPIError(w, http.StatusBadRequest, "bad_private", "private is required and must be true or false")
+		return
+	}
+	changed, err := privStore.SetPrivate(r.Context(), id, private)
+	if err != nil {
+		if errors.Is(err, docwriter.ErrNotMeeting) {
+			writeAPIError(w, http.StatusConflict, "not_meeting", "this recording is not a meeting")
+			return
+		}
+		writeMeetingRouteError(w, err)
+		return
+	}
+	if changed {
+		revs := map[string]int64{}
+		if store, ok := a.app.docs.(liveDocumentStore); ok && store != nil {
+			if st, err := store.ReadRecordingState(r.Context(), id); err == nil && st != nil {
+				revs["private"] = st.Revs["private"]
+			}
+		}
+		a.app.publishLiveEvent(id, []string{"private"}, revs)
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Private bool `json:"private"`
+	}{Private: private})
+}
+
+// ---- Speaker routes ----
+
+func (a *recordingAPI) ownerName(ctx context.Context) string {
+	if a.app.hub == nil {
+		return ""
+	}
+	owner, err := a.app.hub.KBOwner(ctx)
+	if err != nil {
+		return ""
+	}
+	return owner.Name
+}
+
+func (a *recordingAPI) speakerDetailJSON(ctx context.Context, id string) (any, error) {
+	if a.app.hub != nil {
+		res, err := a.app.hub.KBGet(ctx, wire.KBGetParams{Kind: "recordings", ID: id})
+		if err != nil {
+			return nil, err
+		}
+		if res.Detail.Speakers != nil {
+			return res.Detail.Speakers, nil
+		}
+	}
+	if store, ok := a.app.docs.(speakerDocumentStore); ok && store != nil {
+		return store.SpeakerDetail(ctx, id)
+	}
+	return nil, nil
+}
+
+func (a *recordingAPI) publishSpeakersChanged(ctx context.Context, id string, rev int64) {
+	if a.app.apiBroadcast == nil && a.app.hub == nil {
+		return
+	}
+	if rev <= 0 {
+		if detail, err := a.speakerDetailJSON(ctx, id); err == nil {
+			switch d := detail.(type) {
+			case *wire.KBDetailSpeakers:
+				if d != nil {
+					rev = d.Rev
+				}
+			case *docwriter.SpeakerDetail:
+				if d != nil {
+					rev = d.Rev
+				}
+			}
+		}
+	}
+	revs := map[string]int64{}
+	if rev > 0 {
+		revs["speakers"] = rev
+	}
+	a.app.publishLiveEvent(id, []string{"speakers"}, revs)
+}
+
+func (a *recordingAPI) handleSpeakersEdit(w http.ResponseWriter, r *http.Request) {
+	raw, ok := readRawBody(w, r, maxSpeakersEdit)
+	if !ok {
+		return
+	}
+	store, ok := a.speakerDocStore(w)
+	if !ok {
+		return
+	}
+	id := r.PathValue("id")
+	if _, err := store.SpeakerDetail(r.Context(), id); err != nil && !errors.Is(err, docwriter.ErrNotFound) {
+		writeMeetingRouteError(w, err)
+		return
+	}
+	var req docwriter.SpeakerEditRequest
+	if err := json.Unmarshal(raw, &req); err != nil || req.Rev < 0 {
+		writeAPIError(w, http.StatusBadRequest, "bad_speakers", "speaker edit request is malformed")
+		return
+	}
+	out, err := store.EditSpeakers(r.Context(), id, req, a.ownerName(r.Context()))
+	if err != nil {
+		writeMeetingRouteError(w, err)
+		return
+	}
+	if out.Changed {
+		a.publishSpeakersChanged(r.Context(), id, out.SpeakersRev)
+	}
+	speakers, err := a.speakerDetailJSON(r.Context(), id)
+	if err != nil {
+		writeMeetingRouteError(w, err)
+		return
+	}
+	undo := out.Undo
+	if undo == nil {
+		undo = []docwriter.SpeakerEditOp{}
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Speakers any                       `json:"speakers"`
+		Undo     []docwriter.SpeakerEditOp `json:"undo"`
+	}{Speakers: speakers, Undo: undo})
+}
+
+func (a *recordingAPI) speakerImportEnabled(ctx context.Context, id string) bool {
+	read := a.app.policySnapshot
+	if read == nil && a.app.sessions != nil {
+		read = a.app.sessions.PolicySnapshot
+	}
+	if read == nil {
+		return false
+	}
+	snap, err := read(ctx, id)
+	if err != nil {
+		return false
+	}
+	return snap.DebugSpeakerImport
+}
+
+func (a *recordingAPI) handleSpeakerTurnsImport(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !a.speakerImportEnabled(r.Context(), id) {
+		http.NotFound(w, r)
+		return
+	}
+	raw, ok := readRawBody(w, r, maxSpeakersTurns)
+	if !ok {
+		return
+	}
+	store, ok := a.speakerDocStore(w)
+	if !ok {
+		return
+	}
+	if stateStore, ok := a.app.docs.(liveDocumentStore); ok && stateStore != nil {
+		if _, err := stateStore.ReadRecordingState(r.Context(), id); err != nil {
+			writeMeetingRouteError(w, err)
+			return
+		}
+	}
+	var req docwriter.SpeakerTurnsImportRequest
+	if err := json.Unmarshal(raw, &req); err != nil {
+		writeAPIError(w, http.StatusBadRequest, "bad_speakers", "speaker timeline request is malformed")
+		return
+	}
+	changed, err := store.ImportSpeakerTurns(r.Context(), id, req)
+	if err != nil {
+		writeMeetingRouteError(w, err)
+		return
+	}
+	if changed {
+		a.publishSpeakersChanged(r.Context(), id, 0)
+	}
+	speakers, err := a.speakerDetailJSON(r.Context(), id)
+	if err != nil {
+		writeMeetingRouteError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Speakers any `json:"speakers"`
+	}{Speakers: speakers})
 }

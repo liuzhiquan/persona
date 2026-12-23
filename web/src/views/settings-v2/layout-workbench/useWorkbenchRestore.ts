@@ -117,9 +117,11 @@ export function useWorkbenchRestore(
         scope: effectiveScope,
         sidebarCustomized: sidebarNavModified,
         overviewCustomized: overviewModified,
+        isEntryAvailable: layout.isEntryAvailable,
       }),
     [
       effectiveScope,
+      layout.isEntryAvailable,
       overviewModified,
       privateResolved.items,
       privateSnapshot,

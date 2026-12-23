@@ -23,7 +23,7 @@ type PoolSessionTimeouts struct {
 // statements, terminate leaked transactions, and bound lock waits without false-killing normal traffic (#18578).
 func defaultPoolSessionTimeouts(role PoolRole) PoolSessionTimeouts {
 	switch role {
-	case PoolForeground:
+	case PoolForeground, PoolExtension:
 		return PoolSessionTimeouts{Statement: 30 * time.Second, IdleInTx: 30 * time.Second, LockTimeout: 3 * time.Second}
 	case PoolBackground:
 		return PoolSessionTimeouts{Statement: 5 * time.Minute, IdleInTx: 60 * time.Second, LockTimeout: 30 * time.Second}

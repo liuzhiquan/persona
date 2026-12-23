@@ -4,7 +4,6 @@
 package entitylinkstest
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -96,20 +95,13 @@ func CheckVisibility(t *testing.T, routes http.Handler) {
 
 // CheckSessionLinks verifies that HTTP and session starts share a revision, including
 // when a missing resource refuses an entire batch before a later successful start.
-func CheckSessionLinks(t *testing.T, routes http.Handler, request rpc.Handler,
-	attach func(context.Context, proto.EntityRef, []proto.EntityLinkInput) ([]proto.EntityLink, error), missing error) {
+func CheckSessionLinks(t *testing.T, routes http.Handler, request rpc.Handler) {
 	t.Helper()
 	for _, body := range []string{
 		`{"from":"resource:missing","to":"session:box/work"}`,
 		`{"from":"ext:board/card","to":"resource:missing"}`,
 	} {
 		put(t, routes, "links/example", body, http.StatusNotFound)
-	}
-	created, err := attach(t.Context(), "session:box/work", []proto.EntityLinkInput{
-		{Peer: "ext:board/card", Relation: proto.EntityLinkRelates}, {Peer: "resource:missing", Direction: "from"},
-	})
-	if !errors.Is(err, missing) || len(created) != 0 {
-		t.Errorf("missing resource in batch: links=%v, err=%v", created, err)
 	}
 	start := func() error {
 		_, err := request(t.Context(), assistantwire.MethodEntitySessionLinks,

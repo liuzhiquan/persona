@@ -44,7 +44,6 @@ type adminState struct {
 	core     *httpauth.Admin
 	dr       httpauth.DRRuntime
 
-	setup          *setupCode  // the first-run setup code (admin_setupcode.go), nil when none is live
 	failures       authLimiter // failed sign-ins per source
 	publicFailures authLimiter // failed sign-ins from outside the LAN, all together
 	doctorMu       sync.Mutex
@@ -131,21 +130,22 @@ func (h *Hub) adminNow() time.Time {
 func (h *Hub) adminRoutes(mux *http.ServeMux, api, web http.Handler) http.Handler {
 	open := http.NewServeMux()   // before signing in
 	closed := http.NewServeMux() // signed in
-	h.adminAuthRoutes(open, closed)
+	h.adminCore().RegisterAuthRoutes(open, closed)
 	h.adminHubRoutes(closed)
-	h.adminMachineRoutes(closed)
+	h.adminCore().RegisterMachineRoutes(closed, h.machineRevokeDeps)
 	h.adminLinkSwitchRoutes(closed)   // relayed to the computer's manager (link_switch.go)
 	h.adminUsageRoutesRelayed(closed) // the usage sources page, the manager's (devices_routes.go, #2595)
-	h.adminDeviceRoutes(closed)
+	h.adminCore().RegisterDeviceRoutes(closed)
 	h.adminPasswordLoginRoutes(closed)
 	h.adminOwnerRoutes(closed)
-	h.adminShareRoutes(closed)
+	h.sharing().RegisterAdminShareRoutes(closed)
+	h.sharing().RegisterAdminSessionRoutes(closed)
 	h.adminArtifactRoutes(closed)
-	h.adminNetworkRoutes(closed)
+	h.adminCore().RegisterNetworkRoutes(closed)
 	h.adminExtensionRoutes(closed)
 	// Hub mesh (docs/archive/operations/plan-hub-mesh.md 2.7): /peers and /routes, from the mesh's own file.
 	h.registerPeerAdmin(closed)
-	h.adminDRRoutes(closed)
+	httpauth.RegisterDRRoutes(closed, h.drHandlerDeps)
 	h.peerCLIRoutes(open) // personad hub pair --peer, personad hub peer … (peer_admin.go)
 	h.peerTokenRoutes(open)
 	signedIn := jsonRouteErrors(closed)
@@ -582,42 +582,6 @@ func (h *Hub) drHandlerDeps() httpauth.DRHandlerDeps {
 			h.meshTouch()
 		},
 	}
-}
-
-func (h *Hub) adminDRRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /api/v1/admin/dr/status", func(w http.ResponseWriter, r *http.Request) {
-		httpauth.ServeDRStatus(w, r, h.drHandlerDeps())
-	})
-	mux.HandleFunc("GET /api/v1/admin/dr/uncertain", func(w http.ResponseWriter, r *http.Request) {
-		httpauth.ServeDRUncertainList(w, r, h.drHandlerDeps())
-	})
-	mux.HandleFunc("POST /api/v1/admin/dr/uncertain/{seq}/resolve", func(w http.ResponseWriter, r *http.Request) {
-		httpauth.ServeDRUncertainResolve(w, r, h.drHandlerDeps())
-	})
-	mux.HandleFunc("POST /api/v1/admin/dr/unquarantine", func(w http.ResponseWriter, r *http.Request) {
-		httpauth.ServeDRUnquarantine(w, r, h.drHandlerDeps())
-	})
-}
-
-func (h *Hub) adminTLSRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /api/v1/admin/tls/status", func(w http.ResponseWriter, r *http.Request) {
-		httpauth.ServeTLSStatus(w, r, h.tlsHandlerDeps())
-	})
-	mux.HandleFunc("POST /api/v1/admin/tls/rotate", func(w http.ResponseWriter, r *http.Request) {
-		httpauth.ServeTLSRotate(w, r, h.tlsHandlerDeps())
-	})
-}
-
-func (h *Hub) adminNodeRevokeCLIRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("POST /api/v1/admin/nodes/{id}/revoke", func(w http.ResponseWriter, r *http.Request) {
-		httpauth.ServeMachineRevoke(w, r, h.machineRevokeDeps(), "cli", "cli")
-	})
-	mux.HandleFunc("POST /api/v1/admin/nodes/{id}/unrevoke", func(w http.ResponseWriter, r *http.Request) {
-		httpauth.ServeMachineUnrevoke(w, r, h.machineRevokeDeps(), "cli", "cli")
-	})
-	mux.HandleFunc("GET /api/v1/admin/nodes/revoked", func(w http.ResponseWriter, r *http.Request) {
-		httpauth.ServeMachineRevokedList(w, r, h.machineRevokeDeps())
-	})
 }
 
 // adminScopeHTTP converts the root effective scope (lowercase fields) to the httpauth alias shape.

@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"sync/atomic"
@@ -89,7 +90,69 @@ func TestSourceTodoRollbackAndDeletedReplay(t *testing.T) {
 	if _, err := d.pool.Exec(ctx, "DELETE FROM todos WHERE id='good'"); err != nil {
 		t.Fatal(err)
 	}
-	if _, created, err = d.CreateSourceTodo(ctx, "owner", "connector-A", "message-42", good); err != ErrTodoNotFound || created {
-		t.Fatalf("deleted replay: created=%v err=%v", created, err)
+	row, created, err = d.CreateSourceTodo(ctx, "owner", "connector-A", "message-42", good)
+	if err != ErrTodoNotFound || created || row.ID != "good" {
+		t.Fatalf("deleted replay: row=%+v created=%v err=%v, want claimed id good", row, created, err)
+	}
+}
+
+// TestSourceTodoLegacyClaimSameTransactionAndDeleteReplay covers the recording migration: an existing deterministic
+// todo_mtg_/todo_day_ row is claimed (not duplicated), a missing legacy row commits the claim and reports the deleted
+// sentinel, and every later replay keeps reporting deletion without inserting a replacement.
+func TestSourceTodoLegacyClaimSameTransactionAndDeleteReplay(t *testing.T) {
+	d := open(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	legacy := TodoRow{ID: "todo_mtg_0123456789abcdef", Title: "Original action", CreatedAt: now, UpdatedAt: now}
+	if err := d.CreateTodo(ctx, legacy); err != nil {
+		t.Fatal(err)
+	}
+	fresh := TodoRow{ID: "todo_fresh_should_not_exist", Title: "Replacement", CreatedAt: now, UpdatedAt: now}
+	row, created, err := d.CreateSourceTodoWithOptions(ctx, "recording", "recording.action", "rec:2:a1", fresh,
+		CreateSourceTodoOptions{PriorTodoID: legacy.ID})
+	if err != nil || created || row.ID != legacy.ID || row.Title != "Original action" {
+		t.Fatalf("legacy claim: row=%+v created=%v err=%v", row, created, err)
+	}
+	var count int
+	if err := d.pool.QueryRow(ctx, "SELECT count(*) FROM todos WHERE id='todo_fresh_should_not_exist'").Scan(&count); err != nil || count != 0 {
+		t.Fatalf("fresh replacement inserted: count=%d err=%v", count, err)
+	}
+	// Replaying with a different proposed id returns the claimed legacy row and never writes the new one.
+	fresh.ID = "todo_other_replay_id"
+	row, created, err = d.CreateSourceTodoWithOptions(ctx, "recording", "recording.action", "rec:2:a1", fresh,
+		CreateSourceTodoOptions{PriorTodoID: legacy.ID})
+	if err != nil || created || row.ID != legacy.ID {
+		t.Fatalf("replay: row=%+v created=%v err=%v", row, created, err)
+	}
+
+	if err := d.DeleteTodo(ctx, legacy.ID); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		_, created, err = d.CreateSourceTodoWithOptions(ctx, "recording", "recording.action", "rec:2:a1", fresh,
+			CreateSourceTodoOptions{PriorTodoID: legacy.ID})
+		if !errors.Is(err, ErrTodoNotFound) || created {
+			t.Fatalf("deleted replay: created=%v err=%v, want ErrTodoNotFound", created, err)
+		}
+	}
+	if err := d.pool.QueryRow(ctx, "SELECT count(*) FROM todos WHERE id=$1", legacy.ID).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("deleted row resurrected: count=%d err=%v", count, err)
+	}
+
+	// A legacy id that was already deleted before the first claim still commits the source claim, so the first and
+	// later attempts agree on deleted and no replacement appears.
+	gone := "todo_day_fedcba9876543210"
+	_, created, err = d.CreateSourceTodoWithOptions(ctx, "recording", "recording.action", "day:1:a2", fresh,
+		CreateSourceTodoOptions{PriorTodoID: gone})
+	if !errors.Is(err, ErrTodoNotFound) || created {
+		t.Fatalf("already-deleted first claim: created=%v err=%v", created, err)
+	}
+	var claimed string
+	if err := d.pool.QueryRow(ctx, `SELECT todo_id FROM todo_source_keys
+        WHERE scope='recording' AND source='recording.action' AND source_key='day:1:a2'`).Scan(&claimed); err != nil {
+		t.Fatal(err)
+	}
+	if claimed != gone {
+		t.Fatalf("claim points at %q, want %q", claimed, gone)
 	}
 }

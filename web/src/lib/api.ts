@@ -351,6 +351,14 @@ export const pastHub = (hubMs: number): number => hubMs + 5_000;
  *  None under Vitest, whose stub hubs answer once and whose failures would otherwise all wait these out. */
 const readRetryMs = () => (import.meta.env.MODE === "test" ? [] : [300, 1_000]);
 
+/** Equal-jitter delay in [round(baseMs * 0.5), round(baseMs)] so retries spread out without exceeding baseMs. */
+export function jitteredDelay(baseMs: number, random: () => number = Math.random): number {
+  if (!Number.isFinite(baseMs) || baseMs <= 0) return 0;
+  const r = Math.min(1, Math.max(0, random()));
+  const half = baseMs * 0.5;
+  return Math.max(1, Math.round(half + half * r));
+}
+
 /** The hub did not answer a read within its time (`api`'s `timeout`). */
 export class HubTimeoutError extends Error {
   constructor() {
@@ -536,7 +544,7 @@ async function runRequest<T>(path: string, init: ApiOptions, binary: boolean, re
         // asking again is safe for a read: a gap gets a couple more tries, all inside the read's own time limit
         if (!read || tries >= readRetryMs().length || !isTransient(e)) throw e;
         if (isRequestBlockedByCompat(init.method ?? "GET", path)) throw compatBlockedError(path);
-        await pause(readRetryMs()[tries], controller.signal);
+        await pause(jitteredDelay(readRetryMs()[tries]), controller.signal);
       }
     }
   } catch (e) {
@@ -718,7 +726,7 @@ async function runSharedGet(key: string, entry: InFlightGet, path: string, init:
         if (isAbort(e)) throw e;
         if (tries >= readRetryMs().length || !isTransient(e)) throw e;
         if (isRequestBlockedByCompat(method, path)) throw compatBlockedError(path);
-        await pause(readRetryMs()[tries], entry.controller.signal);
+        await pause(jitteredDelay(readRetryMs()[tries]), entry.controller.signal);
       }
     }
   } finally {

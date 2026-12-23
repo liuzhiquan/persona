@@ -105,7 +105,7 @@ func drainServiceWork(s *Service, timeout time.Duration, stopping bool) bool {
 	timeout = cmp.Or(timeout, defaultShutdownDrainTimeout)
 	stage1 := []func(){
 		s.schedule().WaitInflight, s.relays.inflight.Wait, s.supervise.sentinelWg.Wait,
-		func() { s.parkWatchSweep.Lock(); s.parkWatchSweep.Unlock() }, s.agentWaitWg.Wait, s.notifs.deliveryWG.Wait,
+		s.parkWatchSweep.Wait, s.agentWaitWg.Wait, s.notifs.deliveryWG.Wait,
 		s.tasks.turns.judging.Wait, s.tasks.turns.recover.Wait, s.tasks.outcomeRuns.Wait,
 	}
 	var stage2 []func()
@@ -535,7 +535,7 @@ func registerHandoverParticipants(s *Service, reg *writerlease.HandoverRegistry)
 		now, cut := time.Now(), time.Now().Add(-handoverDefaultMaxAge)
 		keep := func(at time.Time) bool { return !at.Before(cut) }
 		s.chans.mu.Lock()
-		ans, not := writerlease.PackMap2(s.chans.answered, keep, lim), writerlease.PackMap3(s.chans.notified, keep, lim)
+		ans, not := s.chans.mem.HandoverSnapshot(keep, lim)
 		s.chans.mu.Unlock()
 		sigsRaw, err := s.fleet.stopSigs.HandoverSnapshot()
 		if err != nil {
@@ -560,8 +560,7 @@ func registerHandoverParticipants(s *Service, reg *writerlease.HandoverRegistry)
 		now, cut := time.Now(), time.Now().Add(-handoverDefaultMaxAge)
 		keep := func(at time.Time) bool { return !at.Before(cut) }
 		s.chans.mu.Lock()
-		writerlease.UnpackMap2(&s.chans.answered, d.Answered, keep)
-		writerlease.UnpackMap3(&s.chans.notified, d.Notified, keep)
+		s.chans.mem.HandoverRestore(d.Answered, d.Notified, keep)
 		s.chans.mu.Unlock()
 		if err := s.fleet.stopSigs.HandoverRestore(d.StopSigs); err != nil {
 			return err

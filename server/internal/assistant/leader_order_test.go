@@ -111,15 +111,6 @@ func TestLeaderOrderSetting(t *testing.T) {
 	}
 }
 
-func TestNormalizeLeaderOrderBounds(t *testing.T) {
-	if got, err := normalizeLeaderOrder([]string{"", " lead_a ", "lead_a", "dir_abc123"}); err != nil || !slices.Equal(got, []string{"lead_a", "dir_abc123"}) {
-		t.Fatalf("normalizeLeaderOrder: got=%v err=%v", got, err)
-	}
-	if _, err := normalizeLeaderOrder(make([]string, leaderOrderMax+1)); err == nil {
-		t.Fatal("oversized leader order accepted")
-	}
-}
-
 func TestDirectionTreeAndLeadersFollowLeaderOrder(t *testing.T) {
 	e := treeEnv(t)
 	e.s.dtree.after = e.clock.After

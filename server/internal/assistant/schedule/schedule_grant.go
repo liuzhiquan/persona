@@ -168,7 +168,7 @@ func (c *Component) TaskGrantBasis(ctx context.Context, t Task) (string, error) 
 	if record.Binding == (assistantwire.ModelBinding{}) {
 		return t.GrantBasis(), nil
 	}
-	base, err := c.TaskModelBaseline(ctx, c.TaskMachine(ctx, t))
+	base, err := c.TaskModelBaseline(ctx, t.ID, c.TaskMachine(ctx, t))
 	if err != nil {
 		return "", err
 	}

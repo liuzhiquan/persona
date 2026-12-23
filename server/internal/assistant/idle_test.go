@@ -75,11 +75,11 @@ func TestManagerIdle(t *testing.T) {
 	s.schedule().SchedState().Mu.Unlock()
 
 	s.chans.mu.Lock()
-	s.chans.answering = map[string]bool{"r1": true}
+	s.chans.mem.SetAnswering("r1", true)
 	s.chans.mu.Unlock()
 	busy("channel's answer")
 	s.chans.mu.Lock()
-	delete(s.chans.answering, "r1")
+	s.chans.mem.SetAnswering("r1", false)
 	s.chans.mu.Unlock()
 	s.work.mu.Lock()
 	s.work.init()
@@ -120,7 +120,7 @@ func TestManagerIdleListsEveryBlocker(t *testing.T) {
 	ext.n.Store(4)
 	s.taskStarting.Add(1)
 	s.chans.mu.Lock()
-	s.chans.answering = map[string]bool{"r1": true}
+	s.chans.mem.SetAnswering("r1", true)
 	s.chans.mu.Unlock()
 
 	r := managerIdle(ctx, b, s, ext)

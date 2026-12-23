@@ -136,6 +136,11 @@ func TestInvestigationGuardSupervisorMessages(t *testing.T) {
 				if tc.label != "" && !strings.Contains(text, tc.label) {
 					t.Errorf("%s message = %q, want supervisor %q", guard.key, text, tc.label)
 				}
+				for _, want := range []string{"task_get", "task_review", "findings_review", "version", "IDs"} {
+					if !strings.Contains(text, want) {
+						t.Errorf("%s message = %q, missing actionable review hint %q", guard.key, text, want)
+					}
+				}
 				if tc.label == "" && tc.supervisor != "" && strings.Contains(text, tc.supervisor) {
 					t.Errorf("unnamed message exposed supervisor reference: %q", text)
 				}

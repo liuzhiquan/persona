@@ -105,7 +105,7 @@ func TestPreparedHubLostHandleReportsOriginalConversationExactlyOnce(t *testing.
 				done <- preparedTestResult{out: out, err: err}
 			}()
 			ft.waitPending(1)
-			if err := ft.s.clarify(context.Background(), id, "Why?", "owner-"+id, nil); err != nil {
+			if err := clarifyFlow.ClarifyAt(clarifyPortFor(ft.s), context.Background(), id, "Why?", "owner-"+id, nil, nil); err != nil {
 				t.Fatal(err)
 			}
 			awaitPreparedTest(t, done)
@@ -141,7 +141,7 @@ func TestPreparedHubLostHandleReportsOriginalConversationExactlyOnce(t *testing.
 			// manufacture a second result. waitApprovalResult fails on either zero
 			// or two messages to the originating conversation.
 			_ = ft.s.resolve(id, proto.Resolution{Allow: &allow}) // a late repeat is rejected
-			ft.s.deliverApprovalResults()
+			ft.s.approvals.DeliverResults(journalPort(ft.s))
 			waitApprovalResult(t, ft, id)
 			if applyRequests.Load() != 1 || executions.Load() != 0 {
 				t.Fatalf("after duplicate answer: apply requests=%d executions=%d", applyRequests.Load(), executions.Load())

@@ -470,7 +470,7 @@ test('8. Review #23127 regressions: reactive HighlightTickRow, complete ForEach 
   registerHooks({
     resolve(specifier, context, next) {
       if (context.parentURL?.endsWith('/TimelineHighlightsStore.ets')) {
-        if (specifier === '../core/EdgeScrub' || specifier === '../core/TimelineHighlights' || specifier === '../core/QuestionReads') {
+        if (['../core/EdgeScrub', '../core/TimelineHighlights', '../core/QuestionReads', '../core/LocalePluralize'].includes(specifier)) {
           return { url: new URL(specifier + '.ts', context.parentURL).href, shortCircuit: true };
         }
         return { url: 'w36d-hlstore-stub:' + specifier, shortCircuit: true };

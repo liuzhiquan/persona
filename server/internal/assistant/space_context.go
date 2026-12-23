@@ -3,9 +3,11 @@ package assistant
 import (
 	"cmp"
 	"context"
+	"net/http"
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/infoaccess"
 	"github.com/nwverse/persona/server/internal/assistant/livesnapshot"
 	"github.com/nwverse/persona/server/internal/assistant/spaceanchor"
 	"github.com/nwverse/persona/server/internal/assistant/spaceprofile/spaceprofileadapt"
@@ -20,6 +22,10 @@ const (
 	spaceOwnerMax      = 40
 	spaceLookupTimeout = 2 * time.Second
 )
+
+// spacesWriter is the space-metadata write boundary in infoaccess: the user, or an extension token whose route the
+// hub already opened with the spaces scope.
+func spacesWriter(w http.ResponseWriter, r *http.Request) bool { return infoaccess.SpacesWriter(w, r) }
 
 // contextSpace prefers the recorded space, then the session and its directory. For older nodes
 // without a directory, ambiguous in-flight starts suppress the main snapshot. Unknown sessions
@@ -101,29 +107,20 @@ func (s *Service) spaceContext(ctx context.Context, slug, sessionID string) stri
 	return livesnapshot.Space(c, slug, sessionID, profile.ContextMode, profile.Projects, snap, spaceContextMax)
 }
 
-// anchorSpaces is the registry snapshot for anchor injection and its cross-space privacy checks. Archived tracks
-// stay in the list because their deny-main-read bindings still constrain a shared project.
-func (s *Service) anchorSpaces(ctx context.Context) []spaceanchor.Space {
-	var out []spaceanchor.Space
-	for _, e := range s.tracks(ctx) {
-		p := spaceprofileadapt.FromConfig(e.Slug, e.DirName, e.Config, "")
-		out = append(out, spaceanchor.Space{Slug: e.Slug, Title: cmp.Or(e.Title, e.Slug), Projects: p.Projects, RawProjects: e.Config.Projects,
-			ContextMode: p.ContextMode, Archived: e.Archived, Builtin: e.Builtin, DenyMainRead: e.policy().DenyMainRead})
-	}
-	return out
-}
-
-func (s *Service) anchorEngines() spaceanchor.EngineSource {
-	if s.knowledge == nil {
-		return nil
-	}
-	return s.knowledge
-}
-
+// anchorContext injects the current registry snapshot. Archived tracks stay in it because their deny-main-read
+// bindings still constrain a shared project.
 func (s *Service) anchorContext(ctx context.Context, slug string) string {
+	spaces := make([]spaceanchor.Space, 0)
+	for _, e := range s.tracks(ctx) {
+		spaces = append(spaces, spaceprofileadapt.AnchorSpace(e.Slug, cmp.Or(e.Title, e.Slug), e.DirName,
+			e.Config, e.Archived, e.Builtin, e.policy().DenyMainRead))
+	}
+	var engines spaceanchor.EngineSource
+	if s.knowledge != nil {
+		engines = s.knowledge
+	}
 	return spaceanchor.Context(ctx, spaceanchor.ContextRequest{Slug: slug, ContextSpace: slug,
-		Spaces: s.anchorSpaces(ctx), Store: s.store(), Engines: s.anchorEngines(),
-		TodoSpace: s.anchorTodoSpace, Logf: s.logf})
+		Spaces: spaces, Store: s.store(), Engines: engines, TodoSpace: s.anchorTodoSpace, Logf: s.logf})
 }
 
 // anchorTodoSpace resolves the todo's conversation identities through the same conversation-space registry the

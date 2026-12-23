@@ -171,7 +171,7 @@ func (h *Hub) setupPeerHTTP(l *peerLink) {
 			if r.Context().Err() != nil {
 				return
 			}
-			if strings.HasPrefix(r.URL.Path, publicSharePrefix) {
+			if strings.HasPrefix(r.URL.Path, publicshare.AgentSharePrefix) {
 				publicshare.ShareHeaders(w)
 				publicshare.ShareNotFound(w)
 				return
@@ -355,7 +355,7 @@ func (h *Hub) memberForward(next http.Handler) http.Handler {
 			return
 		}
 		if isShareClaimRoute(r) {
-			h.shareTransportError(w, r, http.StatusConflict, "member_hub")
+			h.sharing().ShareTransportError(w, r, http.StatusConflict, "member_hub")
 			return
 		}
 		public := h.sourceOf(r) == sourcePublic
@@ -567,7 +567,7 @@ func (h *Hub) forwardToCenter(w http.ResponseWriter, r *http.Request) {
 	if h.meshForwardTo(w, r, c) {
 		return
 	}
-	if strings.HasPrefix(r.URL.Path, publicSharePrefix) {
+	if strings.HasPrefix(r.URL.Path, publicshare.AgentSharePrefix) {
 		publicshare.ShareHeaders(w)
 		publicshare.ShareNotFound(w)
 		return
@@ -858,9 +858,9 @@ func (h *Hub) inGroup(hub string) bool {
 func (h *Hub) peerCLIRoutes(open *http.ServeMux) {
 	peers := http.NewServeMux()
 	h.registerPeerAdmin(peers)
-	h.adminDRRoutes(peers)
-	h.adminTLSRoutes(peers)
-	h.adminNodeRevokeCLIRoutes(peers)
+	httpauth.RegisterDRRoutes(peers, h.drHandlerDeps)
+	httpauth.RegisterTLSRoutes(peers, h.tlsHandlerDeps)
+	httpauth.RegisterNodeRevokeCLIRoutes(peers, h.machineRevokeDeps)
 	open.Handle("/api/v1/admin/cli/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 		if !remoteIP(r).IsLoopback() || tok == "" || subtle.ConstantTimeCompare([]byte(tok), []byte(h.cfg.Token)) != 1 {

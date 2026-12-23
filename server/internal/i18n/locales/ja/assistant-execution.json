@@ -79,6 +79,7 @@
   "refusal_launcher_unknown": "このコンピュータにランチャー「{launcher}」はありません。",
   "refusal_machine_no_candidate": "この起動を実行できるオンラインのコンピュータがありません。",
   "notice_pair_switched_readonly": "読み取り専用を強制できない {skipped} をスキップし、{runtime} / {channel} に切り替えました。",
+  "notice_readonly_fallback": "[読み取り専用フォールバック: このホストで読み取り専用を強制できない優先候補 {preferred} の代わりに {actual} を使用]",
   "notice_pair_switched_signed_out": "{skipped} にサインインしていないため、{runtime} / {channel} に切り替えました。",
   "notice_pair_switched_unhealthy": "不健全な {skipped} をスキップし、{runtime} / {channel} に切り替えました。",
   "notice_pair_used_unhealthy": "最近のヘルス警告がありますが、{runtime} / {channel} で開始します。",

@@ -14,8 +14,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/agentexec/usagequota"
-	"github.com/nwverse/persona/server/internal/agentexec/usagequota/orchestrator"
+	"github.com/nwverse/persona/server/internal/node/agentexec/cursor"
+	"github.com/nwverse/persona/server/internal/node/agentexec/usagequota"
+	"github.com/nwverse/persona/server/internal/node/agentexec/usagequota/orchestrator"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -45,6 +46,7 @@ type usageWindowsState struct {
 	builtinAgyInferred bool                              // current built-in runtime:agy entry came from local-status backfill (legacy companion)
 	claudeProbes       map[string]claudeUsageProbe       // by realPath(configDir): last probe time and next reset
 	agyProbes          map[string]agyUsageProbe          // by launcher name
+	cursorProbe        cursor.UsageProbe                 // local cursor-agent CLI probe state
 	afterUseOnce       sync.Once
 	afterUse           *orchestrator.AfterUseQueue  // profile after-use queue + due wake state (usagewindows_agy_afteruse.go)
 	agyWorking         map[string]agyWorkingSession // profile sessions seen working, by session id
@@ -75,7 +77,7 @@ func (n *Node) setUsageWindows(on bool) {
 			st.cancel()
 		}
 		st.at, st.accounts, st.claudeProbes = time.Time{}, nil, nil
-		st.agyProbes = nil
+		st.agyProbes, st.cursorProbe = nil, cursor.UsageProbe{}
 		q.Reset()
 		st.agyWorking = nil
 		st.dirty, st.scanRestored, st.builtinAgyInferred = false, false, false
@@ -127,6 +129,7 @@ func (n *Node) refreshUsageWindowsMode(ctx context.Context, mode orchestrator.Re
 	st.cancel = cancel
 	prevClaudeProbes := maps.Clone(st.claudeProbes)
 	prevAgyProbes := maps.Clone(st.agyProbes)
+	prevCursorProbe := st.cursorProbe
 	prevAccounts := maps.Clone(st.accounts)
 	st.mu.Unlock()
 	defer cancel()
@@ -138,6 +141,16 @@ func (n *Node) refreshUsageWindowsMode(ctx context.Context, mode orchestrator.Re
 	collectCodexAppUsage(ctx, n.usageWin.codexCLI, homes, found)
 	probeUpdates := n.collectClaudeCLIUsage(ctx, claudeDirs, prevClaudeProbes, found)
 	agyUpdates := n.collectAgyWrapperUsage(ctx, prevAgyProbes, prevAccounts, found, mode == orchestrator.Manual)
+	cursorUpdate, cursorRan := cursor.CollectCLIUsage(ctx, cursor.NewUsageProbeEnv(
+		n.home,
+		func() []string { return desktopSeedEnv(os.Environ()) },
+		func(d string) bool { _, ok := n.dirReadable(d, time.Now().Add(n.dirProbes.ListBudget())); return ok },
+		func(since time.Time) bool {
+			return n.runtimes != nil && slices.ContainsFunc(n.runtimes.appendSessions(nil), func(s proto.Session) bool {
+				return strings.EqualFold(s.Agent, "cursor") && (s.Status == proto.StatusWorking || s.UpdatedAt.After(since))
+			})
+		},
+	), prevCursorProbe, found, mode == orchestrator.Manual)
 
 	st.mu.Lock()
 	st.cancel = nil
@@ -156,6 +169,9 @@ func (n *Node) refreshUsageWindowsMode(ctx context.Context, mode orchestrator.Re
 				st.agyProbes = map[string]agyUsageProbe{}
 			}
 			maps.Copy(st.agyProbes, agyUpdates)
+		}
+		if cursorRan {
+			st.cursorProbe = cursorUpdate
 		}
 		st.setAccounts(mergeUsage(st.accounts, found, at), at)
 		st.scanRestored = false
@@ -214,9 +230,6 @@ func (n *Node) usageSnapshot() proto.UsageSnapshot {
 func formatUsageSnapshot(view map[string]proto.UsageNodeAccount, at time.Time) proto.UsageSnapshot {
 	return usagequota.FormatSnapshot(view, at, claudeUsageNow().UTC())
 }
-
-// mergeUsage lays this poll over the kept samples. An old rollout does not displace a newer verified Codex
-// snapshot during a failed refresh. A quiet source keeps its last sample for usageWindowsMaxAge.
 func mergeUsage(kept, found map[string]proto.UsageNodeAccount, now time.Time) map[string]proto.UsageNodeAccount {
 	return usagequota.MergeUsage(kept, found, now)
 }
@@ -457,13 +470,8 @@ func (n *Node) usageCodexHomes() []string {
 	return homes
 }
 
-func codexUsageKey(value string) string {
-	return usagequota.HashKey(value)
-}
-
-func containsString(list []string, s string) bool {
-	return usagequota.ContainsString(list, s)
-}
+func codexUsageKey(value string) string           { return usagequota.HashKey(value) }
+func containsString(list []string, s string) bool { return usagequota.ContainsString(list, s) }
 
 func codexUsageAccountIn(home string, now time.Time, pass *codexListPass) (proto.UsageAccount, bool) {
 	list, ok := rolloutsIn(home, pass)
@@ -475,46 +483,34 @@ func codexUsageAccountIn(home string, now time.Time, pass *codexListPass) (proto
 			break
 		}
 		s, ok := lastCodexSample(r.path)
-		if !ok || now.Sub(s.at) > usageWindowsMaxAge {
+		if !ok || now.Sub(s.At) > usageWindowsMaxAge {
 			continue
 		}
-		wins := liveWindows(s.windows, now)
+		wins := liveWindows(s.Windows, now)
 		if len(wins) == 0 {
 			continue
 		}
-		return proto.UsageAccount{Provider: "codex", Name: codexAccountName(s.plan), Plan: s.plan,
-			Windows: wins, SampledAt: s.at, ReadingSource: proto.UsageReadingRollout}, true
+		return proto.UsageAccount{Provider: "codex", Name: codexAccountName(s.Plan), Plan: s.Plan,
+			Windows: wins, CreditsAvailable: s.CreditsAvailable, SampledAt: s.At, ReadingSource: proto.UsageReadingRollout}, true
 	}
 	return proto.UsageAccount{}, false
 }
 
-func codexAccountName(plan string) string {
-	return usagequota.CodexAccountName(plan)
-}
-
-// liveWindows drops the windows that have already reset (their number says nothing about the new one) and orders
-// the rest shortest first.
+func codexAccountName(plan string) string { return usagequota.CodexAccountName(plan) }
 func liveWindows(in []proto.UsageWindow, now time.Time) []proto.UsageWindow {
 	return usagequota.LiveWindows(in, now)
 }
 
-// codexLimitSample is one token_count event's rate_limits.
-type codexLimitSample struct {
-	at      time.Time
-	plan    string
-	windows []proto.UsageWindow
-}
-
 // lastCodexSample is the newest token_count rate_limits in the tail of a rollout.
-func lastCodexSample(path string) (codexLimitSample, bool) {
+func lastCodexSample(path string) (usagequota.CodexLimitSample, bool) {
 	f, err := os.Open(path)
 	if err != nil {
-		return codexLimitSample{}, false
+		return usagequota.CodexLimitSample{}, false
 	}
 	defer f.Close()
 	st, err := f.Stat()
 	if err != nil || st.Size() == 0 {
-		return codexLimitSample{}, false
+		return usagequota.CodexLimitSample{}, false
 	}
 	off := int64(0)
 	if st.Size() > usageWindowsTail {
@@ -523,42 +519,26 @@ func lastCodexSample(path string) (codexLimitSample, bool) {
 	buf := make([]byte, st.Size()-off)
 	got, err := f.ReadAt(buf, off)
 	if err != nil && !errors.Is(err, io.EOF) {
-		return codexLimitSample{}, false
+		return usagequota.CodexLimitSample{}, false
 	}
 	buf = buf[:got]
 	if off > 0 { // the first line of the tail is cut
 		i := bytes.IndexByte(buf, '\n')
 		if i < 0 {
-			return codexLimitSample{}, false
+			return usagequota.CodexLimitSample{}, false
 		}
 		buf = buf[i+1:]
 	}
-	s, ok := usagequota.LastCodexSampleFromTail(buf)
-	if !ok {
-		return codexLimitSample{}, false
-	}
-	return codexLimitSample{at: s.At, plan: s.Plan, windows: s.Windows}, true
+	return usagequota.LastCodexSampleFromTail(buf)
 }
 
 func appendCodexWindow(windows []proto.UsageWindow, usedPercent *float64, minutes *int, resetsAt *int64) []proto.UsageWindow {
 	return usagequota.AppendCodexWindow(windows, usedPercent, minutes, resetsAt)
 }
-
-func clampPercent(p float64) float64 {
-	return usagequota.ClampPercent(p)
-}
-
-// parseClaudeStatusLimits reads what a status line wrapper dropped: Claude Code's status line JSON (or just its
-// rate_limits field) with five_hour / seven_day {used_percentage, resets_at}. mod is when it was written. The field
-// is described in Claude Code's changelog ("rate_limits … 5-hour and 7-day windows with used_percentage and
-// resets_at"); resets_at is read as epoch seconds (milliseconds and RFC 3339 are accepted too).
+func clampPercent(p float64) float64 { return usagequota.ClampPercent(p) }
 func parseClaudeStatusLimits(data []byte, mod, now time.Time) (proto.UsageAccount, bool) {
 	return usagequota.ParseClaudeStatusLimits(data, mod, now)
 }
-
-// parseClaudeStatusAccount reads the persona_account object a local collector may write beside rate_limits
-// (docs/server/usage-windows.md "Account details"): the email and plan of the account the windows are for. nil when the
-// drop has none, or only empty or oversized values.
 func parseClaudeStatusAccount(data []byte) *proto.UsageAccountDetails {
 	return usagequota.ParseClaudeStatusAccount(data)
 }

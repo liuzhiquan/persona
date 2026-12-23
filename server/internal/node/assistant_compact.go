@@ -14,8 +14,9 @@ import (
 	"github.com/nwverse/persona/server/internal/compaction"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/node/compactbeforeinput"
+	"github.com/nwverse/persona/server/internal/node/nodekit"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
 	"github.com/nwverse/persona/server/internal/proto"
-	"github.com/nwverse/persona/server/internal/sessionexec/assistant"
 	"github.com/nwverse/persona/server/internal/textfmt"
 )
 
@@ -53,6 +54,9 @@ func (n *Node) takeWarmOverflowHeal(id string, p *assistantProc) (taken *assista
 // (the hub compacting a meeting's room, #8253) it refuses not_running instead: a process that exited since the hub saw it
 // running is never started only to be compacted.
 func (n *Node) assistantCompact(ctx context.Context, id string, onlyRunning bool, origin ...string) (compactErr error) {
+	if err := n.awaitStateLoaded(ctx); err != nil {
+		return err
+	}
 	if n.runtimeAssistant(id) {
 		return n.assistantCompactRuntime(ctx, id, onlyRunning, origin...)
 	}
@@ -188,16 +192,23 @@ func (n *Node) assistantCompact(ctx context.Context, id string, onlyRunning bool
 		// A guest (a meeting's room too) starts as on any resume: spawnClaude reads its tools and kind from its record
 		// (no built-in tools, strict MCP config, project setting sources, its own settings and profile), and
 		// spawnAssistant refuses one whose launcher runs another agent by now.
-		execution := modelExecution{Source: st.ModelSource, Model: st.Model, Effort: st.ModelEffort, UseEffort: st.ModelFingerprint != "", Fingerprint: st.ModelFingerprint, IsMain: st.IsMain, MainCompactWindow: st.MainCompactWindow, ConfigDir: st.ConfigDir, SupervisionInstructions: st.SupervisionInstructions, SupervisionRole: st.SupervisionRole, StyleInstructions: st.StyleInstructions, Origin: st.Origin, OriginKnown: st.OriginKnown, FollowsSetting: st.FollowsSetting, PersistedModel: st.Model != "" && !isGuest}
+		execution := modelExecution{Source: st.ModelSource, Model: st.Model, Effort: st.ModelEffort, UseEffort: st.ModelFingerprint != "", Fingerprint: st.ModelFingerprint, IsMain: st.IsMain, MainCompactWindow: st.MainCompactWindow, ConfigDir: st.ConfigDir, SupervisionInstructions: st.SupervisionInstructions, SupervisionRole: st.SupervisionRole, StyleInstructions: st.StyleInstructions, Origin: st.Origin, OriginKnown: st.OriginKnown, Visitor: st.Visitor, FollowsSetting: st.FollowsSetting, PersistedModel: st.Model != "" && !isGuest && !st.Visitor}
 		resolved, current, answered := n.assistantModelDecision(ctx, id)
-		execution.IsMain = n.startsAsMain(id, execution.IsMain, current, answered)
+		if !isGuest && current.Visitor && !st.Visitor && !n.isVisitorSession(id) {
+			return nodekit.ErrVisitorMismatch
+		}
+		execution.Visitor = !isGuest && (st.Visitor || n.isVisitorSession(id))
+		execution.IsMain = n.startsAsMain(id, execution.IsMain, current, answered) && !execution.Visitor
 		if current.OriginKnown {
 			execution.Origin, execution.OriginKnown = current.Origin, true
 		}
-		if !isGuest && !execution.OriginKnown {
+		if !isGuest && !execution.Visitor && !execution.OriginKnown {
 			// Cold compaction spawns directly rather than passing through assistantSend. Apply the same fail-closed
 			// boundary: a successful empty model answer and an older hub are not ordinary-origin attestations.
 			return errAssistantOriginUnknown
+		}
+		if execution.Visitor && (proto.IsExternalLauncher(launcher) || agentKind != "claude") {
+			n.logVisitorWithoutIsolation(id, cmp.Or(agentKind, launcher))
 		}
 		if proto.IsExternalLauncher(launcher) {
 			if resolved != launcher || current.External == nil {
@@ -253,23 +264,26 @@ func (n *Node) assistantCompact(ctx context.Context, id string, onlyRunning bool
 		if current.StyleResolved {
 			execution.StyleInstructions = current.StyleInstructions
 		}
-		if isGuest {
+		if isGuest || execution.Visitor {
 			execution.StyleInstructions = ""
 		}
 		// It starts as a send would: in interactive Claude Code while the setting is on (#10058; tuiWanted leaves guests
 		// and plan mode in print mode), so neither the compaction nor the next message runs a process of the other kind.
-		execution.Interactive = current.Interactive
+		execution.Interactive = current.Interactive && !execution.Visitor
 		// The manager's current refresh role, read afresh (#12786): a main or lead conversation compacted cold
 		// starts with its proxy again (a new, empty one: the compacted prefix is captured anew), anything else
 		// without one.
 		execution.CacheKeepalive = current.CacheKeepalive
+		if execution.Visitor {
+			execution.SupervisionInstructions, execution.SupervisionRole, execution.CacheKeepalive, execution.MainCompactWindow = "", assistantwire.SupervisionRoleNone, nil, 0
+		}
 		if proto.IsExternalLauncher(launcher) {
 			execution.StartupContext = ctx
 		}
-		if st.Origin != execution.Origin || st.OriginKnown != execution.OriginKnown {
+		if st.Origin != execution.Origin || st.OriginKnown != execution.OriginKnown || (!st.Visitor && execution.Visitor) {
 			// Tool selection reads session state during spawn. Record the explicit decision before the process can start.
-			n.state.updateOrCreate(id, sessionState{Launcher: launcher, Cwd: cwd}, func(v *sessionState) bool {
-				v.Origin, v.OriginKnown = execution.Origin, execution.OriginKnown
+			n.state.updateOrCreate(id, sessionState{Launcher: launcher, Cwd: cwd, Visitor: execution.Visitor}, func(v *sessionState) bool {
+				v.Origin, v.OriginKnown, v.Visitor = execution.Origin, execution.OriginKnown, v.Visitor || execution.Visitor
 				v.Cwd = cmp.Or(v.Cwd, cwd)
 				return true
 			})

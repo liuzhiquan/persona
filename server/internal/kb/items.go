@@ -3,6 +3,7 @@ package kb
 import (
 	"cmp"
 	"context"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -523,22 +524,49 @@ type (
 // SearchFiltered is Search with an optional path predicate; files for which skipPath returns true are skipped before
 // being read and never consume limit.
 func (e *Engine) SearchFiltered(query string, messages bool, limit int, skipPath func(rel string) bool, skip ...func(line string) bool) []Hit {
-	s := e.newSearcher(query, limit, true)
+	hits, _ := e.SearchFilteredContext(context.Background(), query, messages, limit, skipPath, skip...)
+	return hits
+}
+
+// extraDirWalkHook, when set by a test, observes each external-directory walk entry before cancellation is checked.
+var extraDirWalkHook func(path string)
+
+// SearchFilteredContext is SearchFiltered with foreground admission and cancellation. A canceled scan returns the
+// hits gathered before the next file boundary and no error; only a context that ends while waiting for a scan slot
+// returns ctx.Err before any file was read.
+func (e *Engine) SearchFilteredContext(ctx context.Context, query string, messages bool, limit int, skipPath func(rel string) bool, skip ...func(line string) bool) ([]Hit, error) {
+	release, err := e.beginSearch(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	s := e.newSearcherContext(ctx, query, limit, true)
 	if s == nil {
-		return nil
+		return nil, nil
 	}
 	s.skip = skip
 	s.skipPath = skipPath
-	o := e.searchFiles()
+	walkStart := time.Now()
+	o := e.searchFilesContext(ctx)
+	e.logSearchPhase("directory walk", time.Since(walkStart))
+	if o == nil || s.stopped() {
+		return s.hits, nil
+	}
 	s.scanAll(o.files)
 	for _, dir := range e.ExtraDirs {
-		if s.full() {
+		if s.full() || s.stopped() {
 			break
 		}
 		if readable, _ := e.extraDirAnswers(dir); !readable {
 			continue
 		}
 		_ = filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+			if extraDirWalkHook != nil {
+				extraDirWalkHook(p)
+			}
+			if s.stopped() {
+				return fs.SkipAll
+			}
 			if err != nil {
 				return nil
 			}
@@ -551,11 +579,13 @@ func (e *Engine) SearchFiltered(query string, messages bool, limit int, skipPath
 			return nil
 		})
 	}
-	if messages {
+	if messages && !s.stopped() {
 		s.scanAll(o.days)
 	}
-	s.scanAll(o.moments)
-	return s.hits
+	if !s.stopped() {
+		s.scanAll(o.moments)
+	}
+	return s.hits, nil
 }
 
 // Search finds lines containing every word of the query (case-insensitive) in summaries, metadata, timelines, the
@@ -568,6 +598,8 @@ func (e *Engine) Search(query string, messages bool, limit int, skip ...func(lin
 // SearchRankedFiltered is SearchRanked with an optional path predicate; files for which skipPath returns true are
 // skipped before being read and never consume limit.
 func (e *Engine) SearchRankedFiltered(query string, messages bool, limit int, skipPath func(rel string) bool, skip ...func(line string) bool) []Hit {
+	release, _ := e.beginSearch(context.Background())
+	defer release()
 	s := e.newSearcher(query, limit, true)
 	if s == nil {
 		return nil
@@ -615,14 +647,25 @@ func (e *Engine) SearchRanked(query string, messages bool, limit int, skip ...fu
 // SearchKindFiltered is SearchKind with an optional path predicate; files for which skipPath returns true are skipped
 // before being read and never consume limit.
 func (e *Engine) SearchKindFiltered(query, kind string, messages bool, limit int, skipPath func(rel string) bool, skip ...func(line string) bool) []Hit {
+	hits, _ := e.SearchKindFilteredContext(context.Background(), query, kind, messages, limit, skipPath, skip...)
+	return hits
+}
+
+// SearchKindFilteredContext is SearchKindFiltered with foreground admission and cancellation.
+func (e *Engine) SearchKindFilteredContext(ctx context.Context, query, kind string, messages bool, limit int, skipPath func(rel string) bool, skip ...func(line string) bool) ([]Hit, error) {
 	switch kind {
 	case KindProject, KindChat, KindPerson, KindDoc, KindMeeting, KindEvent, KindRecording, KindTopic:
 	default:
-		return nil
+		return nil, nil
 	}
-	s := e.newSearcher(query, limit, kind == KindRecording)
+	release, err := e.beginSearch(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	s := e.newSearcherContext(ctx, query, limit, kind == KindRecording)
 	if s == nil {
-		return nil
+		return nil, nil
 	}
 	s.skip = skip
 	s.skipPath = skipPath
@@ -642,7 +685,10 @@ func (e *Engine) SearchKindFiltered(query, kind string, messages bool, limit int
 		}
 		rank[SafeID(en.ID)] = r
 	}
-	o := e.searchFiles()
+	o := e.searchFilesContext(ctx)
+	if o == nil || ctx.Err() != nil {
+		return nil, nil
+	}
 	type ranked struct {
 		d    *dirEnt
 		rank int
@@ -669,11 +715,11 @@ func (e *Engine) SearchKindFiltered(query, kind string, messages bool, limit int
 		inOrder[i] = f.d
 	}
 	s.scanAll(inOrder)
-	if messages && kind == KindChat {
+	if messages && kind == KindChat && !s.stopped() {
 		// Every day is a chat's: o.days are the files under a messages/ directory, which only chats have.
 		s.scanAll(o.days, func(d *dirEnt) bool { return strings.HasPrefix(d.rel, kind+"/") })
 	}
-	return s.hits
+	return s.hits, nil
 }
 
 // SearchKind is Search within one kind of entry (projects, chats, people, docs, meetings, events, recordings): the
@@ -691,7 +737,7 @@ type searcher struct {
 	match     func(string) bool
 	ws        []string
 	gen       uint64
-	recording map[string]map[string][]byte
+	recording *recordingSearchCache
 	limit     int
 	hits      []Hit
 	skip      []func(line string) bool // lines never to give (Search's skip)
@@ -699,6 +745,12 @@ type searcher struct {
 	folded    func(rel string) bool    // a folded meeting's item, which List leaves out (foldedMeetingFiles)
 	// filter is the search index asked this query (search_index.go); nil without one, and every file is read.
 	filter *searchFilter
+	ctx    context.Context // cancellation between files; nil means background
+}
+
+// newSearcher starts a search with no cancellation.
+func (e *Engine) newSearcher(query string, limit int, recordings bool) *searcher {
+	return e.newSearcherContext(context.Background(), query, limit, recordings)
 }
 
 // newSearcher starts a search; nil when there is nothing to find. Files come through Find's cache (findCache.text): a
@@ -706,19 +758,25 @@ type searcher struct {
 // whole. A search stops at limit, so it leaves the pruning of files no longer there to Find, which sees them all; the
 // cache is bounded either way (findCacheBytes). recordings: the search may read recordings' files, whose accepted
 // text is read once for it (recordingSearchView).
-func (e *Engine) newSearcher(query string, limit int, recordings bool) *searcher {
+func (e *Engine) newSearcherContext(ctx context.Context, query string, limit int, recordings bool) *searcher {
 	match := matcher(query)
 	if match == nil || limit <= 0 {
 		return nil
 	}
-	s := &searcher{e: e, match: match, ws: words(query), limit: limit, folded: e.foldedMeetingFiles()}
+	s := &searcher{e: e, match: match, ws: words(query), limit: limit, ctx: ctx, folded: e.foldedMeetingFiles(ctx)}
 	if recordings {
-		s.recording = e.Store.recordingSearchView()
+		s.recording = e.Store.recordingSearchSourceContext(ctx)
 	}
-	s.filter = e.searchFilter(s.ws)
+	filterStart := time.Now()
+	s.filter = e.searchFilterContext(ctx, s.ws)
+	e.logSearchPhase("index state", time.Since(filterStart))
 	s.gen = e.find.begin()
 	return s
 }
+
+// stopped reports that the caller's deadline or cancellation ended this scan. Work already in flight finishes at the
+// current file/chunk boundary, so the search does not continue in the background after its caller gave up.
+func (s *searcher) stopped() bool { return s.ctx != nil && s.ctx.Err() != nil }
 
 // scanAll scans the files of the data dir in l, in order, until the limit; only those keep says yes to, when it is
 // given. With a search index the files it rules out are passed over without being read: a stretch of files at a
@@ -733,7 +791,7 @@ func (s *searcher) scanAll(l []*dirEnt, keep ...func(*dirEnt) bool) {
 	}
 	if s.filter == nil {
 		for _, d := range l {
-			if s.full() {
+			if s.full() || s.stopped() {
 				return
 			}
 			if want(d) {
@@ -744,11 +802,14 @@ func (s *searcher) scanAll(l []*dirEnt, keep ...func(*dirEnt) bool) {
 	}
 	workers := max(1, min(8, runtime.NumCPU()))
 	var paths []string
-	for n := 64; len(l) > 0 && !s.full(); n = min(2*n, 8192) {
+	for n := 64; len(l) > 0 && !s.full() && !s.stopped(); n = min(2*n, 8192) {
 		part := l[:min(n, len(l))]
 		l = l[len(part):]
 		paths = append(paths[:0], make([]string, len(part))...)
 		each(len(part), workers, func(i int) {
+			if s.stopped() {
+				return
+			}
 			d := part[i]
 			if !want(d) {
 				return
@@ -763,7 +824,7 @@ func (s *searcher) scanAll(l []*dirEnt, keep ...func(*dirEnt) bool) {
 			}
 		})
 		for _, path := range paths {
-			if s.full() {
+			if s.full() || s.stopped() {
 				return
 			}
 			if path != "" {
@@ -779,7 +840,7 @@ func (s *searcher) full() bool {
 
 // scan adds the lines of file p that match, until the limit.
 func (s *searcher) scan(p string) {
-	if s.full() {
+	if s.full() || s.stopped() {
 		return
 	}
 	t, _, ok := s.e.searchText(p, s.gen, s.recording)
@@ -791,7 +852,7 @@ func (s *searcher) scan(p string) {
 		rel = p
 	}
 	for _, l := range strings.Split(t.raw, "\n") {
-		if s.full() {
+		if s.full() || s.stopped() {
 			return
 		}
 		if s.match(l) && !s.skipped(l) {

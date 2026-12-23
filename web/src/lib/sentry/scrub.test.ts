@@ -232,6 +232,13 @@ describe("session replay", () => {
     expect(out.user).toBeUndefined();
     expect(out.request).toBeUndefined();
     expect(scrubUrls("a 192.0.2.7:443 b", s)).toBe("a <host> b");
+    // the host is worked out once for the origin asked last: another one in between is not taken for it
+    const other = { ...s, origin: "https://other.example.org:8443" };
+    for (let i = 0; i < 2; i++) {
+      expect(scrubUrls("at hub.example.com and other.example.org:8443", s)).toBe("at <host> and other.example.org:8443");
+      expect(scrubUrls("at hub.example.com and other.example.org:8443", other)).toBe("at hub.example.com and <host>");
+      expect(scrubUrls("at hub.example.com", { ...s, origin: "not an origin" })).toBe("at hub.example.com");
+    }
   });
 });
 

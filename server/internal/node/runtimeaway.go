@@ -3,7 +3,7 @@ package node
 import (
 	"time"
 
-	"github.com/nwverse/persona/server/internal/agentexec/runtimereg"
+	"github.com/nwverse/persona/server/internal/node/agentexec/runtimereg"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 

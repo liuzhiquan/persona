@@ -44,34 +44,34 @@ export const chatWidthControl = onDemand(() => import("./ChatWidthToggle"));
 export const conversationHeaderPlacementBinding = {
   region: CONVERSATION_HEADER_REGION,
   entries: {
-    [CONVERSATION_TASKS]: { label: () => t("sidepanel.conversation_tasks"), icon: "todo" },
-    [CONVERSATION_LOCATE_IN_SIDEBAR]: { label: () => t("chat-chatview.locate_in_sidebar"), icon: "locate" },
-    [CONVERSATION_SESSION_OVERVIEW]: { label: () => t("chat-chatview.session_overview"), icon: "list" },
-    [CONVERSATION_FILES]: { label: () => t("chat-chatview.files"), icon: "folder" },
-    [CONVERSATION_NEW_CHAT]: { label: () => t("chat-chatview.new_chat"), icon: "compose" },
-    [CONVERSATION_SHARE]: { label: () => t("chat-chatview.share"), icon: "share" },
-    [CONVERSATION_FIND]: { label: () => t("chat-chatview.search_menu"), icon: "search" },
-    [CONVERSATION_KNOWLEDGE]: { label: () => t("assistant-assistantchat.knowledge"), icon: "book" },
-    [CONVERSATION_ASK_ON_SIDE]: { label: () => t("chat-chatview.ask_on_side"), icon: "sideSessions" },
-    [CONVERSATION_RENAME]: { label: () => t("chat-chatview.rename"), icon: "pencil" },
-    [CONVERSATION_AUTO_RENAME]: { label: () => t("chat-chatview.auto_rename"), icon: "sparkles" },
-    [CONVERSATION_EXPORT]: { label: () => t("chat-chatview.export"), icon: "download" },
-    [CONVERSATION_ARCHIVE]: { label: () => t("conversation-menu.archive"), icon: "archive" },
-    [CONVERSATION_TERMINAL]: { label: () => t("lib-terminals.terminal"), icon: "terminal" },
-    [CONVERSATION_COMPACT]: { label: () => t("assistant-assistantchat.compact"), icon: "layers" },
-    [CONVERSATION_NEW_SEGMENT]: { label: () => t("assistant-assistantchat.segment_menu"), icon: "plus" },
-    [CONVERSATION_CLEAR]: { label: () => t("assistant-assistantchat.clear"), icon: "retry" },
-    [CONVERSATION_NEW_MAIN]: { label: () => t("assistant-assistantchat.new_main_ellipsis"), icon: "repeat" },
-    [CONVERSATION_PIN]: { label: () => t("chat-chatview.pin"), icon: "pin" },
-    [CONVERSATION_MUTE]: { label: () => t("chat-chatview.mute"), icon: "bellOff" },
-    [CONVERSATION_GIT]: { label: () => "Git", icon: "git" },
-    [CONVERSATION_REVIEW_CHANGES]: { label: () => t("chat-chatview.review_changes"), icon: "pullRequest" },
-    [CONVERSATION_COPY_SESSION_ID]: { label: () => t("chat-chatview.copy_session_id"), icon: "copy" },
-    [CONVERSATION_DELETE]: { label: () => t("chat-chatview.delete_chat"), icon: "trash" },
-    [CONVERSATION_MOVE_DIRECTION]: { label: () => t("agentmenus.move_to_direction"), icon: "folder" },
-    [CONVERSATION_BACKGROUND_ACTIVITY]: { label: () => t("chat-chatview.background_activity"), icon: "list" },
-    [CONVERSATION_DIRECTION_HANDOFF]: { label: () => t("assistant-assistantchat.direction_handoff_ellipsis"), icon: "arrowLeftRight" },
-    [CONVERSATION_CHAT_WIDTH]: { label: () => chatWidthControl.now()?.chatWidthLabel() ?? t("common.loading"), icon: "columns" },
+    [CONVERSATION_TASKS]: [() => t("sidepanel.conversation_tasks"), "todo"],
+    [CONVERSATION_LOCATE_IN_SIDEBAR]: [() => t("chat-chatview.locate_in_sidebar"), "locate"],
+    [CONVERSATION_SESSION_OVERVIEW]: [() => t("chat-chatview.session_overview"), "list"],
+    [CONVERSATION_FILES]: [() => t("chat-chatview.files"), "folder"],
+    [CONVERSATION_NEW_CHAT]: [() => t("chat-chatview.new_chat"), "compose"],
+    [CONVERSATION_SHARE]: [() => t("chat-chatview.share"), "share"],
+    [CONVERSATION_FIND]: [() => t("chat-chatview.search_menu"), "search"],
+    [CONVERSATION_KNOWLEDGE]: [() => t("assistant-assistantchat.knowledge"), "book"],
+    [CONVERSATION_ASK_ON_SIDE]: [() => t("chat-chatview.ask_on_side"), "sideSessions"],
+    [CONVERSATION_RENAME]: [() => t("chat-chatview.rename"), "pencil"],
+    [CONVERSATION_AUTO_RENAME]: [() => t("chat-chatview.auto_rename"), "sparkles"],
+    [CONVERSATION_EXPORT]: [() => t("chat-chatview.export"), "download"],
+    [CONVERSATION_ARCHIVE]: [() => t("conversation-menu.archive"), "archive"],
+    [CONVERSATION_TERMINAL]: [() => t("lib-terminals.terminal"), "terminal"],
+    [CONVERSATION_COMPACT]: [() => t("assistant-assistantchat.compact"), "layers"],
+    [CONVERSATION_NEW_SEGMENT]: [() => t("assistant-assistantchat.segment_menu"), "plus"],
+    [CONVERSATION_CLEAR]: [() => t("assistant-assistantchat.clear"), "retry"],
+    [CONVERSATION_NEW_MAIN]: [() => t("assistant-assistantchat.new_main_ellipsis"), "repeat"],
+    [CONVERSATION_PIN]: [() => t("chat-chatview.pin"), "pin"],
+    [CONVERSATION_MUTE]: [() => t("chat-chatview.mute"), "bellOff"],
+    [CONVERSATION_GIT]: [() => "Git", "git"],
+    [CONVERSATION_REVIEW_CHANGES]: [() => t("chat-chatview.review_changes"), "pullRequest"],
+    [CONVERSATION_COPY_SESSION_ID]: [() => t("chat-chatview.copy_session_id"), "copy"],
+    [CONVERSATION_DELETE]: [() => t("chat-chatview.delete_chat"), "trash"],
+    [CONVERSATION_MOVE_DIRECTION]: [() => t("agentmenus.move_to_direction"), "folder"],
+    [CONVERSATION_BACKGROUND_ACTIVITY]: [() => t("chat-chatview.background_activity"), "list"],
+    [CONVERSATION_DIRECTION_HANDOFF]: [() => t("assistant-assistantchat.direction_handoff_ellipsis"), "arrowLeftRight"],
+    [CONVERSATION_CHAT_WIDTH]: [() => chatWidthControl.now()?.chatWidthLabel() ?? t("common.loading"), "columns"],
   },
 } as const;
 
@@ -93,36 +93,10 @@ export function normalizeConversationHeaderVariant(id: PlacementID, variant?: st
 }
 
 /** Shipped online order when no Hub layout is available or entries are not yet adopted in a frozen baseline. */
-const BUNDLED_HEADER_ORDER: readonly PlacementID[] = [
-  CONVERSATION_LOCATE_IN_SIDEBAR,
-  CONVERSATION_SESSION_OVERVIEW,
-  CONVERSATION_FILES,
-  CONVERSATION_NEW_CHAT,
-  CONVERSATION_TASKS,
-  CONVERSATION_SHARE,
-  CONVERSATION_FIND,
-  CONVERSATION_KNOWLEDGE,
-  CONVERSATION_ASK_ON_SIDE,
-  CONVERSATION_RENAME,
-  CONVERSATION_AUTO_RENAME,
-  CONVERSATION_EXPORT,
-  CONVERSATION_ARCHIVE,
-  CONVERSATION_TERMINAL,
-  CONVERSATION_COMPACT,
-  CONVERSATION_NEW_SEGMENT,
-  CONVERSATION_CLEAR,
-  CONVERSATION_NEW_MAIN,
-  CONVERSATION_PIN,
-  CONVERSATION_MUTE,
-  CONVERSATION_GIT,
-  CONVERSATION_REVIEW_CHANGES,
-  CONVERSATION_COPY_SESSION_ID,
-  CONVERSATION_DELETE,
-  CONVERSATION_MOVE_DIRECTION,
-  CONVERSATION_BACKGROUND_ACTIVITY,
-  CONVERSATION_DIRECTION_HANDOFF,
-  CONVERSATION_CHAT_WIDTH,
-];
+const BUNDLED_HEADER_ORDER: readonly PlacementID[] = (() => {
+  const keys = Object.keys(placements) as PlacementID[];
+  return [...keys.slice(1, 5), keys[0]!, ...keys.slice(5)];
+})();
 
 export function isHeaderPlacementID(id: string): id is PlacementID {
   return Object.prototype.hasOwnProperty.call(placements, id);
@@ -302,12 +276,12 @@ export function projectConversationTasks(
 }
 
 function toHeaderAction({ id, variant: _variant, ...action }: ChatHeaderOfferedAction): ChatHeaderAction {
-  const meta = placements[id];
+  const [label, icon] = placements[id];
   return {
     ...action,
     key: id,
-    label: action.label ?? meta.label(),
-    icon: action.icon ?? meta.icon,
+    label: action.label ?? label(),
+    icon: action.icon ?? icon,
   };
 }
 
@@ -333,7 +307,6 @@ export function resolveConversationHeaderPlacements(
     if (compact && item.id === CONVERSATION_CHAT_WIDTH) continue;
     offeredById.set(item.id, toHeaderAction(item));
   }
-
   const bucket = projected?.[formFactor];
   const projectedEntries = bucket?.entries ?? [];
   const projectedIds = new Set<PlacementID>(projectedEntries.map((entry) => entry.id));
@@ -408,7 +381,7 @@ export function resolveChatHeaderPlacement(
   const { id } = placement;
   const checked = "checked" in placement ? placement.checked : undefined;
   const onSelect = "open" in placement ? placement.open : placement.onSelect;
-  const { label, icon } = placements[id];
+  const [label, icon] = placements[id];
   const action: ChatHeaderAction = { key: id, label: label(), icon, pressed: checked, checked, onSelect: () => onSelect(id) };
   if ("disabled" in placement) action.disabled = placement.disabled;
   return visibility === "more" ? { compact, overflow: [action] } : { compact, toolbar: action, overflow: [] };

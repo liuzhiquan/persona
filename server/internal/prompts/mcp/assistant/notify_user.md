@@ -1,4 +1,4 @@
-{{if .Sota}}Notify user; owner decisions, subscribed tasks, one-time `owner_quote`, and P0 may push. Held notices do not alert.{{else}}Send a push notification (tapping opens this chat). By default only owner decisions, owner-subscribed scheduled/watch tasks, one-time owner-requested notices (with `owner_quote`), and P0 ring the phone; other notices stay silent in the App notification list. Under push grading or attention modes, non-P0 notices are held without re-pushing or adding to briefings; when held, treat the user as not alerted.{{template "shared/mcp_language" .}}{{end}}
+{{if .Sota}}Notify user. Only owner decisions, subscribed tasks, and one-time `owner_quote` requests ring phone; unverified P0 is held. A held notice has not alerted the user.{{else}}Send a push notification (tap opens this chat). Only owner decisions, owner-subscribed scheduled/watch tasks, and verified one-time `owner_quote` requests ring the phone; others stay in App notifications. Push grading/attention modes hold unverified P0 and unsubscribed notices without re-pushing or briefing entry; when held, the user was not alerted.{{template "shared/mcp_language" .}}{{end}}
 
 ```json
 {
@@ -14,7 +14,7 @@
     "push_level": {
       "type": "string",
       "enum": ["P0", "P1"]{{if not .Sota}},
-      "description": "Omit for default (rings if subscribed/quoted; else held). P1: hold under grading. P0: urgent item needing the user now."{{end}}
+      "description": "Omit for default (rings if subscribed/quoted; else held). P1: hold under grading. P0 without verified subscription or owner_quote is held like P1."{{end}}
     },
     "owner_quote": {
       "type": "string"{{if not .Sota}},

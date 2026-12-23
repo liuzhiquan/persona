@@ -11,6 +11,11 @@ import (
 )
 
 func TestKeepableConflictAndLauncher(t *testing.T) {
+	p := map[string]any{"text": "hi", "visitor": true, "Visitor": true}
+	StripReservedSendFields(p)
+	if _, has := p["visitor"]; has || p["Visitor"] != nil || p["text"] != "hi" {
+		t.Fatalf("StripReservedSendFields did not strip visitor: %+v", p)
+	}
 	for _, code := range []string{
 		assistantwire.CodeConversationBusy,
 		assistantwire.CodeConversationCompacting,
@@ -100,5 +105,24 @@ func TestConvergeSendResult(t *testing.T) {
 					tc.status, tc.body, decoded.Delivered, string(outBody), tc.wantDelivered)
 			}
 		})
+	}
+}
+
+func TestSentSession(t *testing.T) {
+	for _, c := range []struct {
+		status int
+		body   string
+		want   string
+	}{
+		{http.StatusOK, `{"ok":true,"session":{"session_id":"thread-1","agent":"codex"}}` + "\n", "thread-1"}, // a waiting Codex's thread
+		{http.StatusOK, `{"ok":true}`, ""},                          // no thread named (two began with the message)
+		{http.StatusOK, `{"ok":true,"session":{}}`, ""},             // none named
+		{http.StatusOK, `not json`, ""},                             // unreadable
+		{http.StatusConflict, `{"session":{"session_id":"x"}}`, ""}, // not delivered
+	} {
+		got, ok := SentSession(c.status, []byte(c.body))
+		if ok != (c.want != "") || got.SessionID != c.want {
+			t.Errorf("SentSession(%d, %s) = %q %v, want %q", c.status, c.body, got.SessionID, ok, c.want)
+		}
 	}
 }

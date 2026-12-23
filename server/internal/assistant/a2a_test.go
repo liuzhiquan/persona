@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/nwverse/persona/server/internal/assistant/relaypriority"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -1508,4 +1509,19 @@ func TestDelegatedA2ARotatesCursorAfterRebinding(t *testing.T) {
 	if after, _ := s.mcpChanges.Snapshot(); after == before {
 		t.Fatal("reassigned read tools did not refresh")
 	}
+}
+
+func (s *Service) a2aResolve(ctx context.Context, cfg assistantwire.A2AConfig, ref a2aRef) a2aRef {
+	if ref.Session == "" || !s.a2aMachineAllowed(ctx, cfg, ref.Machine) {
+		return ref
+	}
+	_, listed, err := s.readNodeSession(ref.Machine, ref.Session)
+	if err != nil {
+		return ref
+	}
+	target := relaypriority.A2AAliasTarget(ref.Session, listed, func() []proto.Session { return s.a2aSessionsOn(ctx, ref.Machine) })
+	if target != ref.Session {
+		s.logf("a2a: %s on %s is listed as %s now", ref.Session, ref.Machine, target)
+	}
+	return a2aRef{Machine: ref.Machine, Session: target}
 }

@@ -14,7 +14,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -50,11 +49,11 @@ type recordingManifestContract struct {
 
 func loadRecordingManifestContract(t *testing.T) recordingManifestContract {
 	t.Helper()
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
+	dir, err := os.Getwd()
+	if err != nil {
 		t.Fatal("locate recording manifest test source")
 	}
-	path := filepath.Join(filepath.Dir(file), "../../../extensions/recording/manifest.json")
+	path := filepath.Join(dir, "../../../extensions/recording/manifest.json")
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("read recording manifest: %v", err)
@@ -107,8 +106,8 @@ func TestRecordingManifestExactMigratableRoutes(t *testing.T) {
 	manifestRoutes := slices.Clone(api.Routes)
 	slices.Sort(coreRoutes)
 	slices.Sort(manifestRoutes)
-	if len(manifestRoutes) != 25 {
-		t.Fatalf("manifest route count = %d, want 25", len(manifestRoutes))
+	if len(manifestRoutes) != 22 {
+		t.Fatalf("manifest route count = %d, want 22", len(manifestRoutes))
 	}
 	if !slices.Equal(manifestRoutes, coreRoutes) {
 		t.Fatalf("route mismatch\nmanifest: %v\ncore:     %v", manifestRoutes, coreRoutes)

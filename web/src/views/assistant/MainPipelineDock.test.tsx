@@ -3,6 +3,7 @@
 import { act, Suspense } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { t } from "../../i18n";
 import { collaborationRoleSlug, rolePipelineStageID, type RolePipelineSummary } from "../../lib/task-core-wire";
 import type { Todo } from "../../lib/todos";
 
@@ -497,6 +498,25 @@ describe("Blind-spot fixes", () => {
     expect(ids).toEqual(expect.arrayContaining(["t-origin", "t-sup"]));
     expect(ids).toHaveLength(2);
     expect(ids).not.toContain("t-other");
+  });
+
+  it("takes All tasks in an ordinary conversation's panel to that conversation's tasks, and the main chat's to every task (#32798)", () => {
+    history.replaceState(null, "", "/");
+    Object.assign(getState(), {
+      todos: [
+        makeTodo("t-origin", "Origin pipeline", makeSummary({ current: 0 }), { origin: "conv-side" }),
+        makeTodo("t-second", "Second pipeline", makeSummary({ current: 1 }), { origin: "conv-side" }),
+      ],
+    });
+    const allTasks = () => [...host.querySelectorAll<HTMLButtonElement>('[data-pipeline-dock-panel="multi"] button')]
+      .find((button) => button.textContent?.includes(t("role-pipeline.dock_all_tasks")))!;
+    renderDock({ mode: "panel", conversation: "conv-side", isMain: false, open: true });
+    act(() => allTasks().click());
+    expect(location.pathname + location.search).toBe("/todos?view=list&conversation=conv-side&manager=assistant");
+    renderDock({ mode: "panel", conversation: "conv-main", isMain: true, open: true });
+    act(() => allTasks().click());
+    expect(location.pathname + location.search).toBe("/todos?view=list");
+    history.replaceState(null, "", "/");
   });
 
   it("keeps MainPipelineDock pipeline-only while AssistantTrayContents running tray shows mixed tasks with accurate pulse count", async () => {

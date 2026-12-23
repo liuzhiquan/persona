@@ -23,13 +23,6 @@ import (
 
 // The multi-role stage pipeline (docs/assistant/collaboration-roles.md, Labs: collaboration_roles): one ordered Postgres document per to-do; receipts satisfy the stage contract and never infer completion from silence.
 
-var (
-	errRolePipelineOff      = rolepipeline.ErrOff
-	errRolePipelineNotFound = rolepipeline.ErrNotFound
-	errRolePipelineConflict = rolepipeline.ErrConflict
-	errRolePipelineInvalid  = rolepipeline.ErrInvalid
-)
-
 const rolePipelineBodyMost = 64 << 10
 
 type rolePipelineBook struct {

@@ -17,13 +17,25 @@ const (
 	RecordingFollowupRoute = "POST /api/v1/recordings/{id}/followup"
 )
 
-// recordingBusinessRoutes are the recording module's own app API (the phone's sync, meeting and photo writes).
-// The knowledge base's stored-media reads are not here: CoreReservedRecordingReadRoutes keeps them in Core.
-var recordingBusinessRoutes = []string{
-	// The phone's recordings (kb_recordings.go there, docs/protocol/protocol.md "Recording sync").
-	"PUT /api/v1/recordings/{id}",
+// residentRecordingRoutes are the phone sync entries the Manager owns while the recording feature is enabled. They
+// stay in the public relay routes but are never transferred to a candidate extension: deletion and the collection
+// projection read the Manager/KB authority, and the day-audio switch is Assistant settings. The trailing-slash
+// registration is a distinct ServeMux pattern; route matching treats both forms as the same resident resource.
+var residentRecordingRoutes = []string{
 	"DELETE /api/v1/recordings/{id}",
 	"GET /api/v1/recordings",
+	"GET /api/v1/recordings/{$}",
+	"PUT /api/v1/recordings/day-audio-upload",
+}
+
+// residentRecordingRelayRoutes are the resident entries the Hub relays.
+var residentRecordingRelayRoutes = residentRecordingRoutes
+
+// recordingBusinessRoutes are the recording module's own app API (the phone's meeting and photo writes).
+// The knowledge base's stored-media reads and residentRecordingRoutes are not here: Core keeps them.
+var recordingBusinessRoutes = []string{
+	// The phone's uploads (kb_recordings.go there, docs/protocol/protocol.md "Recording sync").
+	"PUT /api/v1/recordings/{id}",
 	"POST /api/v1/recordings/{id}/minutes",
 	"POST /api/v1/recordings/{id}/minutes/todos",
 	// The owner's name from the web (#8877).
@@ -48,7 +60,10 @@ var recordingBusinessRoutes = []string{
 	"PUT /api/v1/recordings/{id}/audio",
 }
 
-func init() { Routes = append(Routes, recordingBusinessRoutes...) }
+func init() {
+	Routes = append(Routes, recordingBusinessRoutes...)
+	Routes = append(Routes, residentRecordingRelayRoutes...)
+}
 
 // MigratableRecordingRoutes are the recording business routes an extension may take over by declaring the same
 // method and path. They never include the knowledge base's reserved history reads.
@@ -60,9 +75,10 @@ var MigratableRecordingRoutes = slices.Concat(
 	[]string{RecordingAudioSocketRoute},
 )
 
-// MigratableRecordingRoute says whether a request is one of the recording module's transferable routes.
+// MigratableRecordingRoute says whether a request is one of the recording module's transferable routes. A resident
+// route (CoreReservedRecordingRoute) never is, though a business pattern such as PUT /{id} also matches its path.
 func MigratableRecordingRoute(method, path string) bool {
-	return extwire.MatchRoutePatterns(MigratableRecordingRoutes, method, path)
+	return !CoreReservedRecordingRoute(method, path) && extwire.MatchRoutePatterns(MigratableRecordingRoutes, method, path)
 }
 
 // literalRecordingRoutes are the transferable Core routes with no path parameter. The table is derived from the
@@ -100,6 +116,9 @@ func MeetingReceiptRoute(method, path string) (string, bool) {
 // must name a literal Core route exactly: PUT /{id} does not explicitly delegate PUT /day-audio-upload. An item with
 // no routes keeps the legacy whole-prefix behavior.
 func RecordingRouteDelegable(prefix string, routes []string, method, path string) bool {
+	if CoreReservedRecordingRoute(method, path) {
+		return false
+	}
 	if len(routes) == 0 || !CoreLiteralRecordingRoute(method, path) {
 		return true
 	}

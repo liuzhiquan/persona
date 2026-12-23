@@ -42,7 +42,8 @@ func (s *Service) readTaskListProjection(ctx context.Context, cfg Settings) ([]l
 	observeTodoListInput(ctx, directions, func(ctx context.Context) map[string]string { return s.todoDirectionLabels(ctx, cfg) })
 	s.observeTodoDirectionAliases(ctx, rows)
 	s.populateTodoEffectiveDirections(rows, directions)
-	p := s.projectTodoReads(ctx, rows, s.todoViewNow(), nil, cfg, false, false)
+	now := s.todoViewNow()
+	p := s.projectTodoReads(ctx, rows, now, s.todoSupersededFor(rows, now), cfg, false, false)
 	if p.err != nil {
 		return nil, todoProjection{}, p.err
 	}
@@ -54,6 +55,14 @@ func (s *Service) readTaskListProjection(ctx context.Context, cfg Settings) ([]l
 		}
 	}
 	return tasks, p, nil
+}
+
+func taskConversationFields(row listedTodo) (string, string, string, string, string, string) {
+	supervisor := ""
+	if row.Supervision != nil {
+		supervisor = row.Supervision.Supervisor
+	}
+	return row.ID, row.Origin, row.ConversationID, supervisor, row.DirectionID, row.PartOf
 }
 
 func (s *Service) readTaskList(w http.ResponseWriter, r *http.Request) {
@@ -87,13 +96,17 @@ func (s *Service) readTaskList(w http.ResponseWriter, r *http.Request) {
 				observeTodoListInput(ctx, revision, func(ctx context.Context) string { return s.currentTaskRevision(ctx, cfg) })
 			}
 		}
+		related := map[string]bool(nil)
+		if conversation := page.RelatedConversationID(); conversation != "" {
+			related = todolist.RelatedConversationIDs(rows, conversation, taskConversationFields)
+		}
 		snapshot := routes.NewListSnapshot(len(rows), revision)
+		shown := taskview.ShownTo(ext, rows, func(row listedTodo) string { return row.ID })
 		for _, row := range rows {
-			summary := *row.taskSummary
-			if ext {
-				summary = taskview.WithoutEffectiveDirections(summary)
+			if related != nil && !related[row.ID] {
+				continue
 			}
-			snapshot.Add(summary, row.Title, row.Notes, taskview.Count)
+			snapshot.Add(shown(*row.taskSummary), row.Title, row.Notes, taskview.Count)
 		}
 		return snapshot, nil
 	}

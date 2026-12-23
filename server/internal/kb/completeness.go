@@ -1,6 +1,7 @@
 package kb
 
 import (
+	"context"
 	"encoding/json"
 	"time"
 
@@ -142,7 +143,24 @@ func (e *Engine) SearchCoverageText(query, kind string, messages bool, limit int
 // SearchCoverage runs one search and returns its rendered text, coverage counters, truncation state and whether
 // alias OR groups were active. The multiple return values avoid adding an exported legacy-package record type.
 func (e *Engine) SearchCoverage(query, kind string, messages bool, limit int, skipPath func(string) bool, skip ...func(string) bool) (string, int, []string, bool, bool) {
+	text, total, ids, truncated, alias, _, _ := e.SearchCoverageContext(context.Background(), query, kind, messages, limit, skipPath, skip...)
+	return text, total, ids, truncated, alias
+}
+
+// SearchCoverageContext is SearchCoverage with foreground admission, a caller deadline and a partial result. partial
+// is true when the context ended before every candidate was visited; the returned hits are only those found before
+// the stop. err is set only when the call could not acquire a scan slot before its context ended.
+func (e *Engine) SearchCoverageContext(ctx context.Context, query, kind string, messages bool, limit int, skipPath func(string) bool, skip ...func(string) bool) (string, int, []string, bool, bool, bool, error) {
+	start := time.Now()
+	release, err := e.beginSearch(ctx)
+	if err != nil {
+		return "", 0, nil, false, false, false, err
+	}
+	defer release()
 	c := &searchCoverage{maxCount: max(10*limit, 500), ids: []string{}}
-	report := e.searchTieredCovered(c, query, kind, messages, limit, skipPath, skip...)
-	return formatScopedSearch(report, kind), c.total, c.ids, c.full() || c.total > len(report.Hits), report.AliasExpanded
+	report := e.searchTieredCovered(ctx, c, query, kind, messages, limit, skipPath, skip...)
+	partial := ctx.Err() != nil
+	truncated := c.full() || c.total > len(report.Hits)
+	e.logSlowSearch(start, len(report.Hits), partial)
+	return formatScopedSearch(report, kind), c.total, c.ids, truncated, report.AliasExpanded, partial, nil
 }

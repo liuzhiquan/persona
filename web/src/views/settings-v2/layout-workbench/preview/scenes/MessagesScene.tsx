@@ -1,9 +1,18 @@
 // Pure Messages workspace preview scene (`core/messages.workspace-toolbar`; lazy-loaded).
-// Mirrors Messages.tsx split header + CollabThread.tsx quarantine tray & quick-mention chips with zero network side effects.
-import "../../styles/scenes-secondary.css";
+// Composes real presentational Messages & CollabThread atoms with zero network side effects.
 import { t } from "../../../../../i18n";
-import { IconButton, Menu, useMenu } from "../../../../../ui/atoms";
+import { IconButton, Menu, Pill, cx, useMenu } from "../../../../../ui/atoms";
 import { Icon } from "../../../../../ui/icons";
+import {
+  COLLAB_QUARANTINE_BTN_CLASS,
+  COLLAB_QUARANTINE_TRAY_CLASS,
+  CollabBubbleAtom,
+  CollabMentionChipFace,
+  CollabQuarantineLabelAtom,
+  MESSAGES_HEADER_CLASS,
+  MessagesConversationRowAtom,
+  collabMentionChipClass,
+} from "../../../../messages/MessagesAtoms";
 import {
   createPickItem,
   makeMenuItems,
@@ -46,29 +55,31 @@ export function MessagesScene({
   const isCompact = formFactor === "compact";
 
   return (
-    <div className="uil-sec-shell" data-testid="uil-preview-messages" data-compact={isCompact ? "true" : undefined}>
+    <div
+      className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-page text-ink"
+      data-testid="uil-preview-messages"
+      data-compact={isCompact ? "true" : undefined}
+    >
       <PreviewZone
         regionId={REGION_ID}
         activeRegionId={activeRegionId}
         focusedItemId={focusedItemId}
         onSelectZone={onSelectZone}
-        className="uil-sec-zone-fill"
+        className="flex h-full min-h-0 min-w-0 flex-1 flex-col"
       >
-        <header className="uil-sec-header">
-          <div className="uil-sec-header-title-wrap">
-            <span className="uil-sec-header-icon">
-              <Icon name="chat" size={14} />
-            </span>
-            <div className="uil-sec-header-copy">
-              <h3 className="uil-sec-header-title">{t("settings-ui-layout.scene_messages")}</h3>
-            </div>
-          </div>
+        <header className={cx(MESSAGES_HEADER_CLASS, isCompact && "h-12 px-3")}>
+          <span className="flex size-7 shrink-0 items-center justify-center rounded-control bg-field text-accent-ink">
+            <Icon name="chat" size={14} />
+          </span>
+          <h3 className="m-0 min-w-0 flex-1 truncate text-card-title font-semibold text-ink">
+            {t("settings-ui-layout.scene_messages")}
+          </h3>
 
-          <div className="uil-sec-toolbar" data-testid="uil-messages-header-actions">
+          <div className="inline-flex shrink-0 items-center gap-1" data-testid="uil-messages-header-actions">
             {exposedHeader.map((entry) => (
               <div
                 key={entry.item.id}
-                className="uil-sec-icon-wrap"
+                className="inline-flex items-center justify-center"
                 data-ui-placement={entry.item.id}
                 data-ui-focused={focusedItemId === entry.item.id ? "true" : undefined}
                 data-ui-ghost={showHidden && entry.visibility === "hidden" ? "true" : undefined}
@@ -111,93 +122,89 @@ export function MessagesScene({
           </div>
         </header>
 
-        <div className="uil-sec-msg-split">
+        <div className="flex min-h-0 flex-1 overflow-hidden">
           {!isCompact && (
-            <aside className="uil-sec-msg-list">
-              <div className="uil-sec-msg-row" data-active="true">
-                <span className="uil-sec-msg-avatar">
-                  <Icon name="users" size={14} />
-                </span>
-                <div className="uil-sec-msg-row-copy">
-                  <div className="uil-sec-msg-row-top">
-                    <span className="uil-sec-msg-name">{t("settings-ui-layout.sample_messages_collab_group")}</span>
-                    <span className="uil-sec-msg-time">09:42</span>
-                  </div>
-                  <span className="uil-sec-msg-preview">{t("settings-ui-layout.sample_messages_collab_preview")}</span>
-                </div>
-                <span className="uil-sec-msg-badge">2</span>
-              </div>
-
-              <div className="uil-sec-msg-row">
-                <span className="uil-sec-msg-avatar">
-                  <Icon name="spark" size={14} />
-                </span>
-                <div className="uil-sec-msg-row-copy">
-                  <div className="uil-sec-msg-row-top">
-                    <span className="uil-sec-msg-name">{t("settings-ui-layout.sample_messages_assistant_dm")}</span>
-                    <span className="uil-sec-msg-time">08:30</span>
-                  </div>
-                  <span className="uil-sec-msg-preview">{t("settings-ui-layout.sample_messages_assistant_preview")}</span>
-                </div>
-              </div>
+            <aside className="flex w-64 shrink-0 flex-col gap-0.5 overflow-y-auto border-r border-line bg-surface p-2">
+              <MessagesConversationRowAtom
+                avatar={
+                  <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-field text-accent-ink">
+                    <Icon name="users" size={14} />
+                  </span>
+                }
+                name={t("settings-ui-layout.sample_messages_collab_group")}
+                time="09:42"
+                preview={t("settings-ui-layout.sample_messages_collab_preview")}
+                unreadCount={2}
+                selected
+              />
+              <MessagesConversationRowAtom
+                avatar={
+                  <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-field text-accent-ink">
+                    <Icon name="spark" size={14} />
+                  </span>
+                }
+                name={t("settings-ui-layout.sample_messages_assistant_dm")}
+                time="08:30"
+                preview={t("settings-ui-layout.sample_messages_assistant_preview")}
+              />
             </aside>
           )}
 
-          <div className="uil-sec-msg-thread">
-            <div className="uil-sec-msg-thread-head">
-              <span className="uil-sec-msg-name">{t("settings-ui-layout.sample_messages_collab_group")}</span>
-              <span className="uil-sec-pill">3</span>
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-page">
+            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-line bg-surface px-4 py-2.5">
+              <span className="truncate text-meta font-semibold text-ink">
+                {t("settings-ui-layout.sample_messages_collab_group")}
+              </span>
+              <Pill size="sm">3</Pill>
             </div>
 
-            <div className="uil-sec-msg-thread-body">
-              <div className="uil-sec-msg-bubble">
-                <div className="uil-sec-msg-bubble-meta">
-                  <span>{t("settings-ui-layout.sample_messages_assistant_dm")}</span>
-                  <span>09:38</span>
-                </div>
-                <p className="uil-sec-msg-bubble-text">{t("settings-ui-layout.sample_messages_thread_msg_1")}</p>
-              </div>
-
-              <div className="uil-sec-msg-bubble" data-mine="true">
-                <p className="uil-sec-msg-bubble-text">{t("settings-ui-layout.sample_messages_thread_msg_2")}</p>
-              </div>
+            <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 py-3.5">
+              <CollabBubbleAtom
+                senderName={t("settings-ui-layout.sample_messages_assistant_dm")}
+                time="09:38"
+                text={t("settings-ui-layout.sample_messages_thread_msg_1")}
+              />
+              <CollabBubbleAtom
+                mine
+                text={t("settings-ui-layout.sample_messages_thread_msg_2")}
+              />
 
               {quarantineEntry && (
                 <button
                   type="button"
-                  className="uil-sec-msg-quarantine"
+                  className={cx(COLLAB_QUARANTINE_TRAY_CLASS, COLLAB_QUARANTINE_BTN_CLASS)}
                   data-ui-placement={quarantineEntry.item.id}
                   data-ui-focused={focusedItemId === quarantineEntry.item.id ? "true" : undefined}
                   data-ui-ghost={showHidden && quarantineEntry.visibility === "hidden" ? "true" : undefined}
                   onClick={pickItem(REGION_ID, quarantineEntry.item.id)}
                 >
-                  <Icon name={quarantineEntry.item.icon} size={13} />
-                  <span>{t("settings-ui-layout.sample_messages_quarantine_label")}</span>
+                  <CollabQuarantineLabelAtom label={t("settings-ui-layout.sample_messages_quarantine_label")} />
                 </button>
               )}
             </div>
 
-            <div className="uil-sec-msg-composer">
+            <div className="flex shrink-0 flex-col gap-2 border-t border-line bg-surface px-4 py-2.5">
               {mentionsEntry && (
                 <button
                   type="button"
-                  className="uil-sec-msg-mentions"
+                  className="inline-flex w-fit flex-wrap items-center gap-1.5 border-0 bg-transparent p-0.5 text-left"
                   data-ui-placement={mentionsEntry.item.id}
                   data-ui-focused={focusedItemId === mentionsEntry.item.id ? "true" : undefined}
                   data-ui-ghost={showHidden && mentionsEntry.visibility === "hidden" ? "true" : undefined}
                   onClick={pickItem(REGION_ID, mentionsEntry.item.id)}
                 >
-                  <span className="uil-sec-msg-mention-chip">
-                    <Icon name={mentionsEntry.item.icon} size={11} />
-                    <span>{t(mentionsEntry.item.titleKey)}</span>
+                  <span className={collabMentionChipClass(true)}>
+                    <CollabMentionChipFace name={t(mentionsEntry.item.titleKey)} handle="collab" current />
                   </span>
-                  <span className="uil-sec-msg-mention-chip">@Persona</span>
+                  <span className={collabMentionChipClass(false)}>
+                    <CollabMentionChipFace name="Persona" handle="Persona" />
+                  </span>
                 </button>
               )}
 
-              <div className="uil-sec-msg-input-box">
-                <span>{t("settings-ui-layout.sample_messages_reply_placeholder")}</span>
-                <Icon name="send" size={13} />
+              <div className="flex items-center justify-between gap-2 rounded-control bg-field px-3 py-2 text-tree-row text-ink-3">
+                <span className="truncate">{t("settings-ui-layout.sample_messages_reply_placeholder")}</span>
+                <Icon name="send" size={13} className="shrink-0" />
               </div>
             </div>
           </div>

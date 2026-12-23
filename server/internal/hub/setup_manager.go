@@ -18,6 +18,7 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/managerconf"
+	"github.com/nwverse/persona/server/internal/pgdocker"
 	"github.com/nwverse/persona/server/internal/update"
 )
 
@@ -369,7 +370,7 @@ func (e *setupEnv) restartStaleBuiltinManager(ctx context.Context, cfg *Config, 
 		out, err = e.run(ctx, nil, "systemctl", "--user", "restart", activeName)
 	}
 	if err != nil {
-		if line := setupFirstLine(string(out)); line != "" {
+		if line := pgdocker.FirstLine(string(out)); line != "" {
 			return false, errors.New(line)
 		}
 		return false, err

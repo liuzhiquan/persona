@@ -504,10 +504,13 @@ The remaining Persona overrides serve specific launch paths (#31306):
   than falling back.
   The token is a 64-hex session-lifetime reusable credential (an 8-hex Node-process epoch prefix plus random entropy),
   not a one-time token. The local socket accepts it only from the verified `personad mcp` helper process (same user,
-  exact `mcp` argument, and kernel peer executable and argv[0] resolving by OS file identity to either the binary
-  image recorded at issuance or the node's current binary). Pure path equality never bypasses the image check: a
-  different file installed at the same path is rejected, while a deleted old issued image path remains accepted for
-  its already-running helper; a symlinked rolling upgrade reaches the new image through the current node binary.
+  exact `mcp` argument, and a program that is the binary recorded at issuance or the node's current binary). On
+  Linux that program is the file the kernel is running for the peer (`/proc/<pid>/exe`), compared by device and
+  inode with no path consulted; the node keeps each issued binary open while its registry lives, so a helper still
+  running a removed old version stays accepted and a symlinked rolling upgrade reaches the new image through the
+  current node binary. macOS checks by path: the kernel-recorded executable path and argv[0] must each hold one of
+  those binaries by file identity; a different file at the same path is rejected, while a deleted old issued path
+  remains accepted for its already-running helper.
   Execution requires the bound session pane to be live and normalizes a native Codex thread ID to the Persona public
   session ID (including non-default Codex homes); waiting-row promotion atomically moves pane, state, live row and
   grant from placeholder to public thread so placeholder/native/public IDs are never mixed. When the pane is
@@ -665,6 +668,7 @@ and answers with a **waiting row** for the pane (`node/codex_waiting_shim.go`).
   Modes, the queue and forking on a waiting row refuse with `codex_waiting`. A start whose Codex never shows its box and isn't running fails with `codex_no_box`
   (`codex_no_box_here` in a pane the user picked, which stays as it is).
   The message's echo (`client_msg_id`) is the thread's. The hub links a to-do to the thread the answer names (`hub/send.go`).
+  The first message is the owner's start of that thread, whoever sends it (the apps, with the to-do or without one as the phone apps send it, or the manager itself, an A2A delivery included): its manager holds it as under way on that computer from before it is sent until the answer names the thread, which names that start from then on (`agents.forks` with a `start`, then `session.start_ended`; the manager's own: `larkxdm` `FirstMessage`), so a private-DM visitor's start answered under that thread is refused (docs/assistant/assistant.md, the visitor's full session). It is never refused for it. A next message sent to the row before its computer lists the thread goes on to the thread and begins none: the manager holds no start for it. A Clear of the row, or the message carrying out a launcher switch on it, makes a session of its own and is held as the owner's start like any other.
 - **The user may type the first message in the terminal instead**: rule 1, 2 or 4 attaches the thread.
 - **Codex quits before a first message** (or the tab closes): after 10 looks with no `codex` in the pane, the row and the pane's binding go. The terminal stays.
 - **Clients**: launchers of nodes that start Codex this way carry `prompt_optional: true`. The manager marks its own managed Codex launchers so when the node's Codex launchers are marked.

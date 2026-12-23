@@ -70,6 +70,7 @@ import {
   projectInboxDetailToolbar,
   type InboxDetailHeaderEntryID,
 } from "./inbox-detail-toolbar-placements";
+import { InboxDetailHeaderShell } from "./InboxAtoms";
 
 const SameMatterDialog = lazyDialog(() => import("./InboxSameMatter").then((m) => m.InboxSameMatter));
 
@@ -388,28 +389,29 @@ function ItemDetail({ item, loaded, keys }: { item?: InboxItem; loaded: boolean;
   return (
     <ItemManager.Provider value={item.manager}>
       <div className="flex h-full min-h-0 flex-col" key={item.id}>
-        <div className="@container/detail-head shrink-0 border-b border-line px-4 pt-4 pb-3 sm:px-6">
-          <div className="mx-auto max-w-[760px]">
-            <div className="flex flex-wrap items-start gap-x-3 gap-y-2">
-              <ItemAvatar it={item} size={36} />
-              <div className="min-w-0 flex-1 basis-44">
-                {/* where a narrow page puts the keyboard when the item opens (Inbox.tsx), so its ring shows there. A phone
-                    wraps the title in full whatever its source, not cut to a few letters beside Done */}
-                <h2 tabIndex={-1} data-item-title className={cx("flex min-w-0 items-center gap-2 rounded-chip text-[15px] font-semibold text-ink outline-none focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent", phone && "flex-wrap gap-y-1")}>
-                  <span className={phone ? "min-w-0 break-words" : "truncate"} title={translated?.subject ? item.title : undefined}>{translated?.subject || item.title}</span>
-                  {label && <Tag urgent={labelIsUrgent(item)}>{label}</Tag>}
-                </h2>
-                {/* with a place, the small line gives way to Original / Handling (at its end); an older item keeps its
-                    time right after where it came from, "Lark · DM · 3 hours ago": the words take only their width, so the
-                    time no longer sits at the far end as a stray " · 3 hours ago" (audit item 60), and on a narrow screen the
-                    words are cut before it, which stays whole */}
-                <p className="mt-0.5 flex min-w-0 items-center text-label text-ink-3" data-detail-meta>
-                  <span className="min-w-0 truncate">{detailMeta}</span>
-                  {!item.where && when(item.updated_at) && <span className="shrink-0 whitespace-pre">{detailMeta && " · "}<When at={item.updated_at} /></span>}
-                  {sourceToggle}
-                </p>
-              </div>
-              <div className="ml-auto flex shrink-0 items-center gap-1.5" data-testid="inbox-detail-actions">
+        <InboxDetailHeaderShell
+          avatar={<ItemAvatar it={item} size={36} />}
+          title={
+            /* where a narrow page puts the keyboard when the item opens (Inbox.tsx), so its ring shows there. A phone
+               wraps the title in full whatever its source, not cut to a few letters beside Done */
+            <h2 tabIndex={-1} data-item-title className={cx("flex min-w-0 items-center gap-2 rounded-chip text-[15px] font-semibold text-ink outline-none focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent", phone && "flex-wrap gap-y-1")}>
+              <span className={phone ? "min-w-0 break-words" : "truncate"} title={translated?.subject ? item.title : undefined}>{translated?.subject || item.title}</span>
+              {label && <Tag urgent={labelIsUrgent(item)}>{label}</Tag>}
+            </h2>
+          }
+          meta={
+            /* with a place, the small line gives way to Original / Handling (at its end); an older item keeps its
+               time right after where it came from, "Lark · DM · 3 hours ago": the words take only their width, so the
+               time no longer sits at the far end as a stray " · 3 hours ago" (audit item 60), and on a narrow screen the
+               words are cut before it, which stays whole */
+            <p className="mt-0.5 flex min-w-0 items-center text-label text-ink-3" data-detail-meta>
+              <span className="min-w-0 truncate">{detailMeta}</span>
+              {!item.where && when(item.updated_at) && <span className="shrink-0 whitespace-pre">{detailMeta && " · "}<When at={item.updated_at} /></span>}
+              {sourceToggle}
+            </p>
+          }
+          actions={
+            <div className="ml-auto flex shrink-0 items-center gap-1.5" data-testid="inbox-detail-actions">
                 {detailPlacement.pinnedHeader.map((entryId) => {
                   if (entryId === INBOX_LINK_TASK && offerTaskLink) {
                     return (
@@ -486,7 +488,8 @@ function ItemDetail({ item, loaded, keys }: { item?: InboxItem; loaded: boolean;
                   // overflow menu rendering projected tucked actions and item-local controls
                   <Menu anchor={moreMenu.anchor} onClose={moreMenu.close} align="right" width={240} items={moreRows} />}
               </div>
-            </div>
+          }
+        >
             <InboxTaskLinks item={item} scope={workScope} onRouteClick={openTaskLinkFromInbox} />
             {item.summary && !showEvent && (
               <p className="mt-3 text-meta leading-relaxed text-ink">
@@ -496,8 +499,7 @@ function ItemDetail({ item, loaded, keys }: { item?: InboxItem; loaded: boolean;
             )}
             {!showEvent && <InboxLine item={item} />}
             {!done && !item.handling && agentWorking(item) && <div className="mt-2"><AgentWorking it={item} /></div>}
-          </div>
-        </div>
+        </InboxDetailHeaderShell>
         {embed ? (
           <>
             <EventBody item={item} onSource={openSource} embedded={originalOpen && !chatAside} />

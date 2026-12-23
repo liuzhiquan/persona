@@ -8,9 +8,8 @@ const roleFullShare = "full"
 // sharing-site takeover surface (SHARE-1, #34788). It owns the in-memory
 // sharing-site pointer (sharingSiteState in sharing_site.go) and the anonymous
 // ingress buckets (shareIngress in sharing_http.go). All durable state and every
-// root process capability are reached through Host. The root *Hub keeps a lazy
-// Sharing and exposes thin same-name forwarders so the package-hub white-box
-// suite and the rest of the root compile and behave unchanged.
+// root process capability are reached through Host. The root *Hub keeps one lazy Sharing (sharing_host.go) and
+// calls it directly; route literals are registered by this package's Register... entry points.
 type Sharing struct {
 	host Host
 

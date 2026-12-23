@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
 	"slices"
 	"strings"
 	"time"
@@ -363,7 +364,9 @@ func (h larkHost) ResolveInteractionAt(ctx context.Context, id string, r proto.R
 	return h.s.resolveInteractionAt(ctx, channel.Feishu, id, r, action, expected)
 }
 
-func (h larkHost) ValidateClarifyQuestion(text string) error { return validateClarifyQuestion(text) }
+func (h larkHost) ValidateClarifyQuestion(text string) error {
+	return cardpolicy.ValidateClarifyQuestion(text)
+}
 
 func (h larkHost) ClarifyInteraction(ctx context.Context, id, question, clientMsgID, action, chatID, messageID string) (bool, error) {
 	return h.s.clarifyInteraction(ctx, channel.Feishu, id, question, clientMsgID, action, chatID, messageID)
@@ -502,7 +505,7 @@ func (h larkHost) AgentGone(ix proto.Interaction) bool {
 }
 
 func (h larkHost) ApprovalNudgeDeadline(ix proto.Interaction) (time.Time, bool) {
-	return h.s.approvalNudgeDeadline(ix)
+	return clarifyFlow.NudgeDeadline(clarifyPortFor(h.s), ix)
 }
 
 // ---- the to-dos of topics and of requests from elsewhere ----

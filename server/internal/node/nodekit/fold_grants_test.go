@@ -144,8 +144,9 @@ func TestFoldGrantTablePersistenceAndRedLines(t *testing.T) {
 		"urgent_call", "phone_home_control", "computer_run", "browser_run",
 		"iphone_do", "cloud_host_action", "machine_redeploy",
 		"launcher_import", "skill_import",
-		"mail_set_password", "api_token_create", "oauth_login", "pin_verify", "otp_check",
+		"mail_set_password", "api_token_create", "oauth_login", "pin_verify", "otp_check", "createApiToken",
 		"vault_unlock", "alarm_disarm", "SECRET_RUN",
+		"unlockFrontDoor", "disarmHomeAlarm", "unLOCK",
 	}
 	for _, tool := range blocked {
 		g1.Grant("s1", tool)
@@ -289,5 +290,31 @@ func TestFoldGrantTablePersistedConcurrent(t *testing.T) {
 	}
 	if !reloaded.Allow("final", "todo_list") {
 		t.Fatal("final grant missing after concurrent persisted use")
+	}
+}
+
+// TestFoldGrantCredentialNamesTable runs the shared table (connectorwire/testdata/credential_names.json) through
+// foldGrantBlocked and the grant table itself: a sensitive name is never granted, a plain one is.
+func TestFoldGrantCredentialNamesTable(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "connectorwire", "testdata", "credential_names.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names struct{ Sensitive, Plain []string }
+	if err := json.Unmarshal(raw, &names); err != nil || len(names.Sensitive) == 0 || len(names.Plain) == 0 {
+		t.Fatalf("credential_names.json: %v", err)
+	}
+	var g FoldGrantTable
+	for _, name := range names.Sensitive {
+		g.Grant("s1", name)
+		if !foldGrantBlocked(name) || g.Allow("s1", name) {
+			t.Errorf("%q: blocked=%v allowed=%v, want blocked and not allowed", name, foldGrantBlocked(name), g.Allow("s1", name))
+		}
+	}
+	for _, name := range names.Plain {
+		g.Grant("s1", name)
+		if foldGrantBlocked(name) || !g.Allow("s1", name) {
+			t.Errorf("%q: blocked=%v allowed=%v, want granted", name, foldGrantBlocked(name), g.Allow("s1", name))
+		}
 	}
 }

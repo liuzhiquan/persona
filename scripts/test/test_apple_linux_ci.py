@@ -50,7 +50,9 @@ class AppleLinuxCITests(unittest.TestCase):
             "run_swift_package PersonaNavigationSchedules",
             "run_swift_package PersonaInputKit",
             "run_swift_package PersonaScreenCore",
+            "run_swift_package PersonaScreenKit",
             "run_swift_package PersonaCore",
+            "scripts/test/isolation-lint",
             "-warnings-as-errors",
         ):
             self.assertIn(marker, text)

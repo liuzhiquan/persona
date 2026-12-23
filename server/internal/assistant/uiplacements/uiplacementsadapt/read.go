@@ -17,7 +17,7 @@ func Read(current Record, recommendation assistantwire.UIPlacementRecommendation
 		return assistantwire.UIPlacementState{}, err
 	}
 	state := assistantwire.UIPlacementState{
-		Layout: row.Value().receipt(current.EntryPresentation), Recommendation: recommendation, Effective: []assistantwire.UIPlacementBucket{},
+		Layout: row.Value().receipt(current.EntryPresentation, current.ComposerSlots), Recommendation: recommendation, Effective: []assistantwire.UIPlacementBucket{},
 		ProtectedUndo: ProtectedUndoProjection(row.Value()),
 	}
 	projectTimelineMembership(&state.Layout, current.IncludeTimeline)
@@ -43,6 +43,10 @@ func Read(current Record, recommendation assistantwire.UIPlacementRecommendation
 		state.EffectiveTimeline = append(state.EffectiveTimeline, visitor.value)
 	}
 	row.Value().effectiveComposer(state.Effective, current.EntryPresentation)
+	if current.EntryPresentation && !current.ComposerSlots {
+		state.Recommendation.Baseline = legacyComposerSlots(state.Recommendation.Baseline)
+		state.Effective = legacyComposerSlots(state.Effective)
+	}
 	return state, nil
 }
 
@@ -102,11 +106,14 @@ func (v *effectiveTimelineVisitor) VisitTimelineStyle(_ uiplacements.TimelineCla
 	}
 }
 
-func (row storedLayout) receipt(unified bool) assistantwire.UIPlacementLayout {
+func (row storedLayout) receipt(unified, composerSlots bool) assistantwire.UIPlacementLayout {
 	layout := row.layout(unified)
 	if !unified {
 		legacyPresentation(layout.Baseline)
 		legacyPresentation(layout.Overrides)
+	} else if !composerSlots {
+		layout.Baseline = legacyComposerSlots(layout.Baseline)
+		layout.Overrides = legacyComposerSlots(layout.Overrides)
 	}
 	return layout
 }

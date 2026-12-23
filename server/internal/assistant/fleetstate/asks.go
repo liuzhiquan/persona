@@ -28,6 +28,40 @@ type askRow struct {
 	round      uint64
 }
 
+// AsksMemo keeps the Asks book and the root's test hook for the text reader. Its zero value is ready to use.
+type AsksMemo struct {
+	mu    sync.Mutex
+	m     *Asks
+	askOf func(string) string
+}
+
+// SetAskOf replaces the text reader used by subsequent readers; tests use it to count closeout reads.
+func (m *AsksMemo) SetAskOf(f func(string) string) {
+	m.mu.Lock()
+	m.askOf = f
+	m.mu.Unlock()
+}
+
+// Reader returns the reader for one decorated machine list, making the book on first use.
+func (m *AsksMemo) Reader(machine string, complete bool) AsksReader {
+	m.mu.Lock()
+	if m.m == nil {
+		m.m = new(Asks)
+	}
+	asks, askOf := m.m, m.askOf
+	m.mu.Unlock()
+	return asks.Reader(machine, complete, askOf)
+}
+
+// Swap replaces the book and returns the previous one; tests use it to compare a memoized list with a fresh one.
+func (m *AsksMemo) Swap(next *Asks) *Asks {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	old := m.m
+	m.m = next
+	return old
+}
+
 // AsksReader reads what sessions ask for one decorated list of a machine. Its zero value reads every text afresh.
 type AsksReader struct {
 	m     *Asks

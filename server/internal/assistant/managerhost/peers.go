@@ -80,6 +80,9 @@ func (peers *Peers) NewExtensions(opts extmgr.Options, bus LocalBus, assistant A
 	opts.Ask, opts.AskPrepared = assistant.AskCard, assistant.AskPreparedCard
 	opts.SecretFillReady, opts.ApproveSecretFill = assistant.SecretFillReady, assistant.ApproveSecretFill
 	opts.AssistantSocket, opts.RecordingCapture = assistant.ServeSocket, assistant.RecordingCapture
+	if bridge, ok := assistant.(interface{ RecordingBridge() any }); ok {
+		opts.RecordingBridge = bridge.RecordingBridge
+	}
 	host := extmgr.New(opts)
 	peers.host.Store(&generation{host, host.Run})
 	return host

@@ -45,6 +45,9 @@ type Record struct {
 	ExpectedConfig    json.RawMessage `json:"-"`
 	// BuiltinPredecessor marks state handed to a same-ID official package by the host.
 	BuiltinPredecessor bool `json:"builtin_predecessor,omitempty"`
+	// LegacyDataOwner is durable proof that this installed row continues a real persisted built-in installation.
+	// Unlike BuiltinPredecessor it is never set for a handoff from an in-memory shell without a stored predecessor.
+	LegacyDataOwner bool `json:"-"`
 	// DeleteSecrets removes these sealed rows in the same transaction as the record write.
 	DeleteSecrets   []string `json:"-"`
 	NewInstallation bool     `json:"-"`

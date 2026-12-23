@@ -445,12 +445,13 @@ func TestDeadlock2ClosedReadonlyOwnerDecisionAndProviderSwitchContinuation(t *te
 		// Record a genuine owner decision after the read-only start.
 		store.mu.Lock()
 		store.decisions = append(store.decisions, db.TodoDecisionRow{
-			ID:        "dec_owner",
-			TodoID:    auditID,
-			Source:    db.DecisionManual,
-			Question:  "Proceed to writable implementation?",
-			Choice:    "Approve writable fix",
-			CreatedAt: time.Now().UTC().Add(2 * time.Second),
+			ID:            "dec_owner",
+			TodoID:        auditID,
+			Source:        db.DecisionCard,
+			GrantsExecute: true,
+			Question:      "Proceed to writable implementation?",
+			Choice:        "Approve writable fix",
+			CreatedAt:     time.Now().UTC().Add(2 * time.Second),
 		})
 		store.mu.Unlock()
 
@@ -597,12 +598,13 @@ func TestDeadlock2ClosedReadonlyOwnerDecisionAndProviderSwitchContinuation(t *te
 
 		// Record owner approval after the read-only start.
 		store.addDecision(db.TodoDecisionRow{
-			ID:        "dec_owner_write",
-			TodoID:    auditID,
-			Source:    db.DecisionCard,
-			Question:  "Approve writable implementation?",
-			Choice:    "Approve writable fix on box",
-			CreatedAt: time.Now().UTC().Add(2 * time.Second),
+			ID:            "dec_owner_write",
+			TodoID:        auditID,
+			Source:        db.DecisionCard,
+			GrantsExecute: true,
+			Question:      "Approve writable implementation?",
+			Choice:        "Approve writable fix on box",
+			CreatedAt:     time.Now().UTC().Add(2 * time.Second),
 		})
 
 		// Attempting work_mode change on a closed to-do via continues must NOT suggest task_scope.

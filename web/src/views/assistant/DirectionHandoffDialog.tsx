@@ -48,7 +48,7 @@ async function defaultRefresh(): Promise<void> {
   if (updated === false) {
     throw new Error(t("chat-chatview.refresh_failed"));
   }
-  await refreshDirectionTree().catch(() => {});
+  await refreshDirectionTree({ force: true }).catch(() => {});
 }
 
 export function DirectionHandoffDialog({

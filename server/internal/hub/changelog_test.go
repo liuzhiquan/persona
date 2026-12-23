@@ -98,7 +98,7 @@ func TestHubChangelogCachedSettingsAndPRsAreValidated(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(h.cfg.dir, update.DeployedCommitsName), []byte(manifest), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	path := changelogSummaryPath(h.cfg.dir, previous, h.build.Commit, i18n.En)
+	path := update.ChangelogSummaryPath(h.cfg.dir, previous, h.build.Commit, i18n.En)
 	if err := update.Save(path, assistantwire.ChangelogSummaryDraft{Highlights: []assistantwire.ChangelogHighlightDraft{
 		{Title: "New preferences", Description: "Replay updates when you want them.", SettingKey: "unlisted.setting", PRNumber: 999},
 		{Title: "Read on your terms", Description: "Keep conversations unread until you choose.", SettingKey: readSettingsKey, PRNumber: 23},
@@ -171,9 +171,9 @@ func TestHubChangelogPreferenceSurvivesPostgresReconnect(t *testing.T) {
 
 func TestChangelogCacheSharesInFlightAndDiskByVersionAndLocale(t *testing.T) {
 	dir := t.TempDir()
-	path := changelogSummaryPath(dir, "old", "new", i18n.En)
+	path := update.ChangelogSummaryPath(dir, "old", "new", i18n.En)
 	synctest.Test(t, func(t *testing.T) {
-		var cache changelogSummaryCache
+		var cache update.ChangelogSummaryCache
 		var calls atomic.Int32
 		release := make(chan struct{})
 		summarize := func(ctx context.Context) (assistantwire.ChangelogSummaryDraft, error) {
@@ -188,7 +188,7 @@ func TestChangelogCacheSharesInFlightAndDiskByVersionAndLocale(t *testing.T) {
 		var clients sync.WaitGroup
 		for range 12 {
 			clients.Go(func() {
-				draft, pending := cache.lookup(path, 8, true, t.Context(), summarize)
+				draft, pending := cache.Lookup(path, 8, true, t.Context(), summarize)
 				if len(draft.Highlights) != 0 || !pending {
 					t.Error("cold client did not get the pending fallback")
 				}
@@ -201,16 +201,16 @@ func TestChangelogCacheSharesInFlightAndDiskByVersionAndLocale(t *testing.T) {
 		}
 		close(release)
 		synctest.Wait()
-		var restarted changelogSummaryCache
-		if draft, pending := restarted.lookup(path, 8, true, t.Context(), summarize); pending || len(draft.Highlights) != 5 {
+		var restarted update.ChangelogSummaryCache
+		if draft, pending := restarted.Lookup(path, 8, true, t.Context(), summarize); pending || len(draft.Highlights) != 5 {
 			t.Fatalf("restart did not read disk: %+v pending=%t", draft, pending)
 		}
 		for _, other := range []string{
-			changelogSummaryPath(dir, "old", "new", i18n.ZhHans),
-			changelogSummaryPath(dir, "older", "new", i18n.En),
-			changelogSummaryPath(dir, "old", "newer", i18n.En),
+			update.ChangelogSummaryPath(dir, "old", "new", i18n.ZhHans),
+			update.ChangelogSummaryPath(dir, "older", "new", i18n.En),
+			update.ChangelogSummaryPath(dir, "old", "newer", i18n.En),
 		} {
-			if draft, _ := restarted.lookup(other, 8, false, t.Context(), summarize); len(draft.Highlights) != 0 {
+			if draft, _ := restarted.Lookup(other, 8, false, t.Context(), summarize); len(draft.Highlights) != 0 {
 				t.Fatalf("key reused results for another release or language: %+v", draft)
 			}
 		}
@@ -223,9 +223,9 @@ func TestChangelogCacheSharesInFlightAndDiskByVersionAndLocale(t *testing.T) {
 func TestChangelogCacheSilentlyFallsBackOnFailureTimeoutAndBadOutput(t *testing.T) {
 	for _, mode := range []string{"unavailable", "timeout", "invalid structure", "incomplete list"} {
 		t.Run(mode, func(t *testing.T) {
-			path := changelogSummaryPath(t.TempDir(), "old", "new", i18n.En)
+			path := update.ChangelogSummaryPath(t.TempDir(), "old", "new", i18n.En)
 			synctest.Test(t, func(t *testing.T) {
-				var cache changelogSummaryCache
+				var cache update.ChangelogSummaryCache
 				completed := make(chan struct{})
 				summarize := func(ctx context.Context) (assistantwire.ChangelogSummaryDraft, error) {
 					defer close(completed)
@@ -246,12 +246,12 @@ func TestChangelogCacheSilentlyFallsBackOnFailureTimeoutAndBadOutput(t *testing.
 						return assistantwire.ChangelogSummaryDraft{}, errors.New("model unavailable")
 					}
 				}
-				if draft, pending := cache.lookup(path, 8, true, t.Context(), summarize); len(draft.Highlights) != 0 || !pending {
+				if draft, pending := cache.Lookup(path, 8, true, t.Context(), summarize); len(draft.Highlights) != 0 || !pending {
 					t.Fatalf("cold result = %+v pending=%t", draft, pending)
 				}
 				<-completed
 				synctest.Wait()
-				if draft, pending := cache.lookup(path, 8, true, t.Context(), summarize); len(draft.Highlights) != 0 || pending {
+				if draft, pending := cache.Lookup(path, 8, true, t.Context(), summarize); len(draft.Highlights) != 0 || pending {
 					t.Fatalf("fallback result = %+v pending=%t", draft, pending)
 				}
 				if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {

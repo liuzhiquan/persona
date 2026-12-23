@@ -3,11 +3,11 @@ package node
 import (
 	"context"
 
-	"github.com/nwverse/persona/server/internal/agentexec/termhost"
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/agentexec/termhost"
 )
 
-// The fit book, fit drive loop and sweep moved to agentexec/termhost (fitbook.go / fitmgr.go). This file keeps the
+// The fit book, fit drive loop and sweep moved to node/agentexec/termhost (fitbook.go / fitmgr.go). This file keeps the
 // node directory binding, the sweep lifecycle hook used by engine startup, and thin shims for callers/tests.
 
 // fitsFile is the on-disk fit record file name (the book owns the path under n.dir).

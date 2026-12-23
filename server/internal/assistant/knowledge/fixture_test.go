@@ -447,6 +447,8 @@ func newComponent(t *testing.T, h interface {
 	}
 	f.mu.Unlock()
 	c := New(h, o)
+	// Unit tests decide pressure explicitly; a loaded shared CI host must not defer the lane under test.
+	c.kbPressure.sample = func() kbResourceSample { return kbResourceSample{} }
 	reg := seam.NewRegistry(f, f, f, f)
 	reg.Register(NewModule(c)) // the routes, as the assistant registers them (module.go)
 	reg.Seal()

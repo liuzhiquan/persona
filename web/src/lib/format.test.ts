@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ago, attentionReason, baseName, bytes, externalLink, failureReason, failureText, sessionPreview, sessionTitle } from "./format";
+import { ago, attentionReason, baseName, bytes, externalLink, failureReason, failureText, sessionPreview, sessionTitle, sourceSubtitle } from "./format";
 import { formatRelative } from "../i18n";
 import type { Session } from "./types";
 
@@ -189,5 +189,15 @@ describe("bytes", () => {
     expect(bytes(10 * 1024 ** 2)).toBe("10.0 MB");
     expect(bytes(250 * 1024 ** 2)).toBe("250 MB");
     expect(bytes(3 * 1024 ** 5)).toBe("3072 TB");
+  });
+});
+
+describe("sourceSubtitle", () => {
+  it("labels Antigravity runtimes and T3 Code Codex history without regressing explicit labels", () => {
+    const canSend = { read: true, send: true };
+    expect(sourceSubtitle(session({ source_kind: "runtime", source_instance_id: "agy", agent: "agy", capabilities: canSend }))).toBe("Antigravity CLI");
+    expect(sourceSubtitle(session({ source_kind: "runtime", source_instance_id: "agy", agent: "agy", agent_label: "Antigravity", capabilities: canSend }))).toBe("Antigravity");
+    expect(sourceSubtitle(session({ source_kind: "runtime", source_instance_id: "antigravity-desktop", agent: "antigravity-desktop", capabilities: canSend }))).toBe("Antigravity Desktop");
+    expect(sourceSubtitle(session({ source_kind: "codex_history", agent: "codex", agent_name: "T3 Code", agent_surface: "t3code", capabilities: { read: true } }))).toContain("T3 Code");
   });
 });

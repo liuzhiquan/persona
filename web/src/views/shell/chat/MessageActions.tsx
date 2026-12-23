@@ -31,6 +31,8 @@ import { NO_HOVER, useMedia } from "../../../ui/media-query";
 import { scrollBehavior } from "../../../ui/stream/motion";
 import { useChatActions, type ChatActions } from "../../chat/chat-actions";
 import { messageMoreVisibility, type MessageFooterEntryID } from "../../chat/message-footer-placements";
+import { useMessageOutlineDirection } from "../../chat/message-outline-eligibility";
+import { MESSAGE_ADD_TO_OUTLINE, projectMessageOutline } from "../../chat/message-outline-placements";
 import { pickParts } from "../../chat/picking-parts";
 import { LatestReplyId, useIsLatestMessage } from "../../chat/latest-message-time";
 import { offersTranslation, useReplyTranslation, type ReplyTranslationSource } from "../../../lib/reply-translation";
@@ -53,11 +55,15 @@ const MessageMenu = lazyOverlay(() => replyBar().then((m) => m.MessageMenu));
 // asked for. Bilingual draws through the reply's own Markdown (MarkdownOverride), which stays mounted.
 const ReplyTranslationView = lazy(loadTranslationView);
 const ReplyTranslationStatus = lazy(() => loadTranslationView().then((m) => ({ default: m.ReplyTranslationStatus })));
+// "+ Add to outline" (#38708, `core/message.add-to-outline`, hidden until placed): its code loads once it is placed.
+const MessageOutlineSlot = lazy(() => import("../../chat/MessageOutlineSlot").then((m) => ({ default: m.MessageOutlineSlot })));
 
 
 /** The actions of one message; empty when there is nothing to act on. */
 export interface Action extends Pick<MenuItem, "hint" | "disabled" | "danger" | "confirm" | "inline" | "children"> {
   key: MessageActionKey;
+  /** The footer placement a projected-only action is the face of. */
+  placementId?: MessageFooterEntryID;
   label: string;
   icon: IconName;
   onSelect: () => void | Promise<unknown>;
@@ -246,6 +252,9 @@ export function MessageActions({
   const turnUsageVisible = showsTurnUsage(footerPlacements);
   const showTranslateButton = translateButton && translateVisibility === "pinned";
   const showTranslateInMenu = canTranslate && (translateVisibility === "more" || (translateVisibility === "pinned" && !translateButton));
+  // Pinned: a row of its own under the message; More: a row in its menus that opens the form (or the outline).
+  const outline = projectMessageOutline(footerPlacements);
+  const [outlineOpened, setOutlineOpened] = useState(false);
   const latest = useIsLatestMessage(ts);
   const latestReplyId = useContext(LatestReplyId);
   const forwarded = itemId ?? messageId;
@@ -258,6 +267,16 @@ export function MessageActions({
   const rootRef = useRef<HTMLDivElement>(null);
   const interactive = !disabled;
   const { actions: message, inPlaceEdit } = messageActions(chat, text, copyShown, Boolean(isUser), ts, task, pick, editText, { messageId, userMessage, images, imageOnly }, completeText);
+  // A finished reply (`bar`) or your own bubble (`side`) of a Persona conversation, with the ?at= anchor it is opened at.
+  const outlineConversation = chat?.source?.sid;
+  const outlineAnchor = itemId ?? messageId;
+  // The same direction and manager check MessageOutlineSlot makes, so More never offers a row the slot would refuse.
+  const outlineDirection = useMessageOutlineDirection(outlineConversation, chat?.sourceManager);
+  const canOutline = Boolean(interactive && (bar || side) && !imageOnly && outlineConversation && outlineDirection !== undefined && outlineAnchor && text.trim());
+  if (outline.inMenu && canOutline) message.push(
+    // add-to-outline action bound by the message footer
+    { key: "add-to-outline", placementId: MESSAGE_ADD_TO_OUTLINE, label: t("chat-messageactions.add_to_outline"), icon: "list", onSelect: () => setOutlineOpened(true) },
+  );
   const actions = showTranslateInMenu ? [
     message[0],
     // translation row for the projected message action
@@ -554,6 +573,29 @@ export function MessageActions({
           </button>
         )}
       </div>
+      )}
+      {outline.visible && canOutline && !picking && (outline.inline || outlineOpened) && (
+        <div className={side ? "flex justify-end" : undefined}>
+          <Suspense fallback={null}>
+            <MessageOutlineSlot
+              placementId={MESSAGE_ADD_TO_OUTLINE}
+              conversation={outlineConversation} anchor={outlineAnchor} text={text} manager={chat?.sourceManager}
+              opened={outline.inline ? undefined : true} onClose={() => setOutlineOpened(false)}
+            >
+              {({ inOutline, label, open }) => outline.inline && (
+                // the pinned add-to-outline action bound by the message footer
+                <button
+                  type="button"
+                  data-ui-placement={MESSAGE_ADD_TO_OUTLINE}
+                  onClick={open}
+                  className={cx("rounded-control px-1 py-0.5 text-submeta transition-colors hover:bg-hover", inOutline ? "text-accent" : "text-ink-3 hover:text-ink")}
+                >
+                  {label}
+                </button>
+              )}
+            </MessageOutlineSlot>
+          </Suspense>
+        </div>
       )}
       {interactive && touch && bar && !picking && (
         <Suspense fallback={<div className="mt-1 h-6" />}>

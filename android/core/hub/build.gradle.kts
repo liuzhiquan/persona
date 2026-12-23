@@ -1,5 +1,6 @@
 plugins {
     id("persona.jvm.library")
+    id("org.jetbrains.kotlin.plugin.serialization")
 }
 
 dependencies {

@@ -35,6 +35,7 @@
   "session_unknown": "Persona 找不到这段对话。",
   "session_unreadable": "这段对话已无法打开，请新开一段对话继续。",
   "health_start_forbidden": "此凭据无法在健康空间中启动会话。",
+  "space_extension_forbidden": "此扩展不是该空间的已验证绑定应用。",
   "computer_offline": "{machine} 当前不在线，Persona 无法向它发送请求。请确认 {machine} 已开机、已联网，并且 Persona Link 正在运行，然后再试。",
   "computer_offline_here": "这台电脑当前不在线，Persona 无法向它发送请求。请确认它已开机、已联网，并且 Persona Link 正在运行，然后再试。",
   "computer_reconnecting": "和 {machine} 的连接刚断开，正在重连，这次请求还没有发出。请稍等几秒再试。",

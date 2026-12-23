@@ -170,7 +170,7 @@ func TestRecoveredApprovalWithoutLiveCardRecordsCleared(t *testing.T) {
 	entry := putTerminalOccurrenceJournal(t, ft, ix, "cancelled", approvalRestartCancelledText)
 	st := &restoreMem{fleetMem: ft.st}
 	restarted := newRestartedService(t, Options{Hub: ft.f, Store: func() Store { return st }, Logf: testLogf(t), Devices: ft.d})
-	if err := restarted.finishRecoveredApproval(entry); err != nil {
+	if err := restarted.approvals.FinishRecoveredEntry(resolvePortFor(restarted), entry); err != nil {
 		t.Fatal(err)
 	}
 	if got := st.endedAs(ix.ID); got != db.EndedByCleared {
@@ -195,7 +195,7 @@ func TestRecoveredTerminalApprovalKeepsOutcomeAttribution(t *testing.T) {
 			entry := putTerminalOccurrenceJournal(t, ft, ix, tc.status, "The retained terminal outcome is delivered after restart.")
 			st := &restoreMem{fleetMem: ft.st}
 			restarted := newRestartedService(t, Options{Hub: ft.f, Store: func() Store { return st }, Logf: testLogf(t), Devices: ft.d})
-			if err := restarted.finishRecoveredApproval(entry); err != nil {
+			if err := restarted.approvals.FinishRecoveredEntry(resolvePortFor(restarted), entry); err != nil {
 				t.Fatal(err)
 			}
 			if got := st.endedAs(ix.ID); got != tc.wantBy {
@@ -234,18 +234,18 @@ func TestRecoveredLivePreparedApprovalRecordsCleared(t *testing.T) {
 	if p == nil {
 		t.Fatal("live prepared card was not registered")
 	}
-	if err := ft.s.approvalJournalStarted(context.Background(), ix); err != nil {
+	if err := ft.s.approvals.Started(journalPort(ft.s), context.Background(), ix); err != nil {
 		t.Fatal(err)
 	}
 	// Use the unfinished journal written by the real prepared-card entry point.
 	// Writing a second entry directly to the store after that entry point has
 	// loaded the journal cache would make recovery return "not found" without
 	// exercising either the live card or its terminal history write.
-	entry, found, err := ft.s.approvalJournalRecord(context.Background(), ix)
+	entry, found, err := ft.s.approvals.Record(journalPort(ft.s), context.Background(), ix)
 	if err != nil || !found {
 		t.Fatalf("live prepared journal = found %v, %v", found, err)
 	}
-	if err := ft.s.finishRecoveredApproval(entry); err != nil {
+	if err := ft.s.approvals.FinishRecoveredEntry(resolvePortFor(ft.s), entry); err != nil {
 		t.Fatal(err)
 	}
 	if got := st.endedAs(ix.ID); got != db.EndedByCleared {

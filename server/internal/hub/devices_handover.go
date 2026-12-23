@@ -25,8 +25,8 @@ var managerPackageSource = func(h *Hub, _ string) (string, string) { return h.no
 // only to the carrier.
 func (h *Hub) devicesConfigFor(id string) devicewire.Config {
 	out := devicewire.Config{Machines: []json.RawMessage{}, HubID: h.hubID(), HubName: h.hubName(), HubVersion: h.version}
-	if h.cfg != nil && h.publicShareBuildExists() {
-		out.SharePublicOrigin = h.sharingOrigin()
+	if h.cfg != nil && h.sharing().PublicShareBuildExists() {
+		out.SharePublicOrigin = h.sharing().SharingOrigin()
 	}
 	out.ShareAuthorities = map[string]devicewire.ShareAuthority{}
 	// Authority follows the trusted roster, including machines a recorded keeper
@@ -399,7 +399,7 @@ func (h *Hub) addMachineLive(mc MachineConfig) {
 // is not running (tests) does not read it again.
 func (h *Hub) removeMachineLive(id string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	_ = h.retireShareMachine(ctx, id)
+	_ = h.sharing().RetireShareMachine(ctx, id)
 	cancel()
 	d := &h.devices
 	d.mu.Lock()

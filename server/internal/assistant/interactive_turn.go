@@ -38,8 +38,7 @@ type interactiveTurnReply struct {
 	Target *SessionRef `json:"target,omitempty"`
 }
 
-// Serialize admitted turns that share a destination. New side conversations
-// get their IDs from the launcher and have no earlier work to wait behind.
+// Keep durable turn admission ordered by destination and replayable.
 func (in interactiveTurnInput) targetKey() string {
 	if in.Handoff != nil && in.Handoff.Session != nil {
 		return in.Handoff.Session.MachineID + "/" + in.Handoff.Session.SessionID
@@ -50,15 +49,14 @@ func (in interactiveTurnInput) targetKey() string {
 	return ""
 }
 
-// admitInteractiveTurn answers only after Postgres has the input. A replay
-// reads the existing receipt, even if runtime execution has gone ahead.
 func (s *Service) admitInteractiveTurn(w http.ResponseWriter, r *http.Request, id string, input interactiveTurnInput) bool {
 	st, ok := s.store().(startops.InteractiveStore)
 	if !ok {
 		return false
 	}
-	// Replay compares only intent. Language and route version are admission metadata.
-	digest, err := startops.Digest(input)
+	digestInput := input
+	digestInput.Handoff = input.Handoff.WithoutReviewGeneration()
+	digest, err := startops.Digest(digestInput)
 	if err != nil {
 		apierr.Call(w, err)
 		return true
@@ -145,10 +143,13 @@ func (s *Service) executeInteractiveTurn(ctx context.Context, row db.AssistantTu
 		started := time.Now()
 		err := s.completeQueuedInboxHandoff(ctx, *in.Handoff, row.ID, result.Session)
 		s.interactiveTurnTiming("record_handoff", result.Session.Launcher, started, err)
-		if err != nil {
-			return "recording", result, 5 * time.Second // delivery is already confirmed, only retry the record
+		if err == nil {
+			return "done", result, 0
 		}
-		return "done", result, 0
+		if errors.Is(err, errStaleInboxTurn) || errors.Is(err, errSuggestionStale) {
+			return "failed", interactiveTurnError(err), 0
+		}
+		return "recording", result, 5 * time.Second // delivery is already confirmed, only retry the record
 	}
 	var result interactiveTurnResult
 	var err error

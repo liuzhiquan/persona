@@ -197,6 +197,15 @@ nonisolated enum AssistantEntries {
         return a
     }
 
+    /// A decision held for the next briefing (`ask.for_briefing`): listed in To-dos and the briefing, not a conversation
+    /// Needs You row (the web's `heldForBriefing`). The hub's view is authoritative once present: `owner_decides`
+    /// means the hold ended (for example at the Can wait SLA).
+    static func heldForBriefing(_ todo: TodoItem, view: TodoSummary? = nil) -> Bool {
+        guard todo.doneAt == nil, !todo.isCancelled, let a = openAsk(todo) else { return false }
+        guard a.outcome == "decide", a.isForBriefing else { return false }
+        return view?.reason != .ownerDecides
+    }
+
     /// It waits for the user's review while nothing of it runs or asks (the web's `awaitsReview`): rank 2.
     static func rank(_ todo: TodoItem, _ status: Status) -> Double {
         // TaskState has no interrupted / usage-limit cases: keep the raw status's rest semantics instead of letting
@@ -389,13 +398,15 @@ nonisolated enum AssistantEntries {
             let bucket = TodoTriageLogic.bucket(todo, triage)
             // First keep the legacy slot. Direct-user filtering removes rows from Needs You only; it never moves an
             // excluded permission, retry, failed start or supervisor review into In Progress.
-            let legacyWaits = status == .failed ? bucket == .open && !supervised
-                : !isSuperseded && todo.doneAt == nil && (status == .needsYou || status == .interrupted) && !held
-            let legacyDecision = !isSuperseded && awaitsDecision(todo, now: now)
             let legacyDelivery = !isSuperseded && todo.doneAt == nil && todo.delivery?.waitsForOwner == true
+            let briefingHeld = heldForBriefing(todo, view: views[todo.id]) && asks.isEmpty && !legacyDelivery
+            if briefingHeld, status != .working, status != .waiting { listed(); continue }
+            let legacyWaits = briefingHeld ? false : status == .failed ? bucket == .open && !supervised
+                : !isSuperseded && todo.doneAt == nil && (status == .needsYou || status == .interrupted) && !held
+            let legacyDecision = !briefingHeld && !isSuperseded && awaitsDecision(todo, now: now)
             let userCheck = isCalmUserCheck(todo)
             let waits = !directAttention && legacyWaits
-            let decision = directAttention ? (status != .failed && !isSuperseded && directUserDecision(todo)) : legacyDecision
+            let decision = briefingHeld ? false : directAttention ? (status != .failed && !isSuperseded && directUserDecision(todo)) : legacyDecision
             let deliveryApproval = (!directAttention || status != .failed) && legacyDelivery
             if !asks.isEmpty, !directAttention || status != .failed { asking.append((row, asks.map { $0.createdAt ?? .distantPast }.min())); listed() }
             else if legacyWaits || legacyDecision || legacyDelivery {
@@ -942,7 +953,7 @@ struct AssistantActionBar: View {
             },
             decisionHidden: { store.decisionHidden($0) }, directUserOnly: isMain)
         let asks = (key.map { model.interactions(for: $0) } ?? [])
-            .filter { !isMain || Supervision.directUserRequest($0) }
+            .filter { $0.answerableHere && (!isMain || Supervision.directUserRequest($0)) } // a held card is not the user's yet (#38758)
             .sorted { ($0.createdAt ?? .distantPast) < ($1.createdAt ?? .distantPast) }
         var content = ActionTrayContent(entries, asks: asks.map { .init(id: $0.id, title: $0.askLine(includeToolName: false) ?? $0.title) })
         if includeVerificationBatch, model.api != nil {

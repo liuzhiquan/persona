@@ -5104,6 +5104,432 @@
           }
         }
       }
-    }
+    },
+    {
+      "name": "briefing_held_decision_stays_out_of_conversation_entries",
+      "description": "A can_wait decision held for the briefing (ask.for_briefing, view can_wait) stays in To-dos and the briefing and is not a conversation Needs you row; an immediate decision in the same conversation stays counted.",
+      "source": [
+        "web/src/lib/assistant-entries.ts assistantEntries",
+        "android/core/domain/src/main/kotlin/persona/core/domain/tasks/AssistantEntries.kt assistantEntries",
+        "apple/Persona/Views/Assistant/Tasks/AssistantActionBar.swift AssistantEntries.split"
+      ],
+      "derived": true,
+      "input": {
+        "conversation": "main-chat",
+        "main": "main-chat",
+        "now": "2026-11-10T09:00:00Z",
+        "todos": [
+          {
+            "id": "t-held",
+            "title": "Pick the release window",
+            "origin": "main-chat",
+            "created_at": "2026-11-10T08:00:00Z",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-held",
+                "linked_at": "2026-11-10T08:00:00Z"
+              }
+            ],
+            "ask": {
+              "outcome": "decide",
+              "verdict": "Pick the release window",
+              "recommend": "Wednesday",
+              "asked_at": "2026-11-10T08:00:00Z",
+              "for_briefing": true
+            },
+            "view": {
+              "phase": "needs_you",
+              "section": "needs_you",
+              "reason": "can_wait",
+              "can_wait": true,
+              "rank": 0
+            },
+            "supervision": {
+              "supervisor": "main-chat",
+              "state": "needs_user"
+            }
+          },
+          {
+            "id": "t-now",
+            "title": "Choose the rollout",
+            "origin": "main-chat",
+            "created_at": "2026-11-10T08:00:00Z",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-now",
+                "linked_at": "2026-11-10T08:00:00Z"
+              }
+            ],
+            "ask": {
+              "outcome": "decide",
+              "verdict": "Choose the rollout",
+              "recommend": "Roll out to half",
+              "asked_at": "2026-11-10T08:00:00Z",
+              "for_briefing": false
+            },
+            "view": {
+              "phase": "needs_you",
+              "section": "needs_you",
+              "reason": "owner_decides",
+              "rank": 0
+            },
+            "supervision": {
+              "supervisor": "main-chat",
+              "state": "needs_user"
+            }
+          }
+        ],
+        "sessions": [
+          {
+            "machine_id": "mac",
+            "session_id": "w-held",
+            "title": "w-held",
+            "cwd": "/home/user/project",
+            "state": "idle",
+            "status": "idle",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "state_since": "2026-11-10T08:00:00Z"
+          },
+          {
+            "machine_id": "mac",
+            "session_id": "w-now",
+            "title": "w-now",
+            "cwd": "/home/user/project",
+            "state": "idle",
+            "status": "idle",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "state_since": "2026-11-10T08:00:00Z"
+          }
+        ],
+        "interactions": [],
+        "plans": {},
+        "feed": []
+      },
+      "expected": {
+        "needs_you": [
+          "task:t-now"
+        ],
+        "running": [],
+        "shelved": [],
+        "tray": {
+          "running": {
+            "n": 0
+          },
+          "verify": {
+            "n": 0
+          },
+          "parked": {
+            "n": 0
+          },
+          "review": {
+            "n": 0
+          },
+          "finished": {
+            "n": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "briefing_held_decision_with_agent_question_stays_in_needs_you",
+      "description": "A held decision whose task agent also asks a question stays one Needs you row carrying the question; the live card still needs the owner in this conversation.",
+      "source": [
+        "web/src/lib/assistant-entries.ts assistantEntries",
+        "android/core/domain/src/main/kotlin/persona/core/domain/tasks/AssistantEntries.kt assistantEntries",
+        "apple/Persona/Views/Assistant/Tasks/AssistantActionBar.swift AssistantEntries.split"
+      ],
+      "derived": true,
+      "input": {
+        "conversation": "main-chat",
+        "main": "main-chat",
+        "now": "2026-11-10T09:00:00Z",
+        "todos": [
+          {
+            "id": "t-ask",
+            "title": "Set up the demo server",
+            "origin": "main-chat",
+            "created_at": "2026-11-10T08:00:00Z",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-ask",
+                "linked_at": "2026-11-10T08:00:00Z"
+              }
+            ],
+            "ask": {
+              "outcome": "decide",
+              "verdict": "Pick the release window",
+              "asked_at": "2026-11-10T08:00:00Z",
+              "for_briefing": true
+            },
+            "view": {
+              "phase": "needs_you",
+              "section": "needs_you",
+              "reason": "agent_asks",
+              "rank": 0
+            },
+            "supervision": {
+              "supervisor": "main-chat",
+              "state": "needs_user"
+            }
+          }
+        ],
+        "sessions": [
+          {
+            "machine_id": "mac",
+            "session_id": "w-ask",
+            "title": "w-ask",
+            "cwd": "/home/user/project",
+            "state": "needs_you",
+            "status": "blocked",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "state_since": "2026-11-10T08:00:00Z",
+            "pending_interactions": 1
+          }
+        ],
+        "interactions": [
+          {
+            "id": "ix-ask",
+            "machine_id": "mac",
+            "session_id": "w-ask",
+            "kind": "question",
+            "created_at": "2026-11-10T08:00:00Z",
+            "questions": [
+              {
+                "question": "Which port should the demo use?",
+                "options": [
+                  {
+                    "label": "8080"
+                  },
+                  {
+                    "label": "9090"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "plans": {},
+        "feed": []
+      },
+      "expected": {
+        "needs_you": [
+          "task:t-ask"
+        ],
+        "running": [],
+        "shelved": [],
+        "tray": {
+          "running": {
+            "n": 0
+          },
+          "verify": {
+            "n": 0
+          },
+          "parked": {
+            "n": 0
+          },
+          "review": {
+            "n": 0
+          },
+          "finished": {
+            "n": 0
+          }
+        }
+      }
+    },
+      {
+        "name": "briefing_held_decision_with_running_agent_keeps_working_entry",
+        "description": "A held decision on a task whose Agent is working keeps the task in In progress; only the held decision's Needs you row is hidden.",
+        "source": [
+          "server/internal/assistant/tray entries.go splitAnalysis",
+          "web/src/lib/assistant-entries.ts assistantEntries",
+          "android/core/domain/src/main/kotlin/persona/core/domain/tasks/AssistantEntries.kt assistantEntries",
+          "apple/Persona/Views/Assistant/Tasks/AssistantActionBar.swift AssistantEntries.split"
+        ],
+        "derived": true,
+        "input": {
+          "conversation": "main-chat",
+          "main": "main-chat",
+          "now": "2026-11-10T09:00:00Z",
+          "todos": [
+            {
+              "id": "t-work",
+              "title": "Run the migration",
+              "origin": "main-chat",
+              "created_at": "2026-11-10T08:00:00Z",
+              "updated_at": "2026-11-10T08:00:00Z",
+              "agents": [
+                {
+                  "machine_id": "mac",
+                  "session_id": "w-work",
+                  "linked_at": "2026-11-10T08:00:00Z"
+                }
+              ],
+              "ask": {
+                "outcome": "decide",
+                "verdict": "Pick the release window",
+                "recommend": "Wednesday",
+                "asked_at": "2026-11-10T08:00:00Z",
+                "for_briefing": true
+              },
+              "view": {
+                "phase": "working",
+                "section": "working",
+                "reason": "agent_running",
+                "rank": 0
+              },
+              "supervision": {
+                "supervisor": "main-chat",
+                "state": "needs_user"
+              }
+            }
+          ],
+          "sessions": [
+            {
+              "machine_id": "mac",
+              "session_id": "w-work",
+              "title": "w-work",
+              "cwd": "/home/user/project",
+              "state": "working",
+              "status": "working",
+              "updated_at": "2026-11-10T08:00:00Z",
+              "state_since": "2026-11-10T08:00:00Z"
+            }
+          ],
+          "interactions": [],
+          "plans": {},
+          "feed": []
+        },
+        "expected": {
+          "needs_you": [],
+          "running": [
+            "task:t-work"
+          ],
+          "shelved": [],
+          "tray": {
+            "running": {
+              "n": 1,
+              "rows": [
+                {
+                  "key": "task:t-work"
+                }
+              ]
+            },
+            "verify": {
+              "n": 0
+            },
+            "parked": {
+              "n": 0
+            },
+            "review": {
+              "n": 0
+            },
+            "finished": {
+              "n": 0
+            }
+          }
+        }
+      },
+      {
+        "name": "briefing_held_decision_after_sla_is_immediate_needs_you",
+        "description": "A for_briefing ask whose hub view is owner_decides (the Can wait SLA ended) is an immediate Needs you row, not hidden.",
+        "source": [
+          "web/src/lib/todos.ts heldForBriefing",
+          "android/core/domain/src/main/kotlin/persona/core/domain/tasks/AssistantEntries.kt heldForBriefing",
+          "apple/Persona/Views/Assistant/Tasks/AssistantActionBar.swift heldForBriefing",
+          "harmony/entry/src/main/ets/models/AssistantTrays.ets heldForBriefing"
+        ],
+        "derived": true,
+        "input": {
+          "conversation": "main-chat",
+          "main": "main-chat",
+          "now": "2026-11-10T09:00:00Z",
+          "views": {
+            "t-stale": {
+              "phase": "needs_you",
+              "section": "needs_you",
+              "reason": "owner_decides",
+              "rank": 0
+            }
+          },
+          "todos": [
+            {
+              "id": "t-stale",
+              "title": "Pick the release window",
+              "origin": "main-chat",
+              "created_at": "2026-11-08T08:00:00Z",
+              "updated_at": "2026-11-10T08:00:00Z",
+              "agents": [
+                {
+                  "machine_id": "mac",
+                  "session_id": "w-stale",
+                  "linked_at": "2026-11-08T08:00:00Z"
+                }
+              ],
+              "ask": {
+                "outcome": "decide",
+                "verdict": "Pick the release window",
+                "recommend": "Wednesday",
+                "asked_at": "2026-11-08T08:00:00Z",
+                "for_briefing": true
+              },
+              "view": {
+                "phase": "needs_you",
+                "section": "needs_you",
+                "reason": "owner_decides",
+                "rank": 0
+              },
+              "supervision": {
+                "supervisor": "main-chat",
+                "state": "needs_user"
+              }
+            }
+          ],
+          "sessions": [
+            {
+              "machine_id": "mac",
+              "session_id": "w-stale",
+              "title": "w-stale",
+              "cwd": "/home/user/project",
+              "state": "idle",
+              "status": "idle",
+              "updated_at": "2026-11-10T08:00:00Z",
+              "state_since": "2026-11-10T08:00:00Z"
+            }
+          ],
+          "interactions": [],
+          "plans": {},
+          "feed": []
+        },
+        "expected": {
+          "needs_you": [
+            "task:t-stale"
+          ],
+          "running": [],
+          "shelved": [],
+          "tray": {
+            "running": {
+              "n": 0
+            },
+            "verify": {
+              "n": 0
+            },
+            "parked": {
+              "n": 0
+            },
+            "review": {
+              "n": 0
+            },
+            "finished": {
+              "n": 0
+            }
+          }
+        }
+      }
   ]
 }

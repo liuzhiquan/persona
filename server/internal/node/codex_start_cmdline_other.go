@@ -2,7 +2,7 @@
 
 package node
 
-import "github.com/nwverse/persona/server/internal/agentexec/codex/codexstart"
+import "github.com/nwverse/persona/server/internal/node/agentexec/codex/codexstart"
 
 // Check the final native command line (a no-op outside Windows); the leaf
 // owns the Windows UTF-16/32767 check.

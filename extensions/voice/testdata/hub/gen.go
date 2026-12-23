@@ -14,6 +14,7 @@ import (
 	"reflect"
 	"time"
 
+	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -41,6 +42,10 @@ var at = time.Date(2026, 11, 28, 16, 13, 0, 0, time.UTC)
 // fill sets every settable field of v to a value of its own (path names it), ten levels deep.
 func fill(v reflect.Value, path string, depth int) {
 	if depth > 9 {
+		return
+	}
+	if v.Type() == reflect.TypeOf(wire.SectionFoldFlag(0)) {
+		v.SetUint(uint64(wire.SectionFoldFlagTrue))
 		return
 	}
 	switch v.Kind() {

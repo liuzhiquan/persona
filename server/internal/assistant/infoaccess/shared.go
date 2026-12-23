@@ -6,6 +6,8 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/requestrole"
+	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/lazyre"
 )
 
@@ -23,6 +25,19 @@ func UserOnly(w http.ResponseWriter, r *http.Request) bool {
 		return false
 	}
 	return true
+}
+
+// SpacesWriter accepts the user or an extension token with an extension identity for a space-metadata write. The
+// hub has already checked the route's spaces scope; this boundary never treats an arbitrary extension role as full
+// user access. It answers 403 itself when the request may not write.
+func SpacesWriter(w http.ResponseWriter, r *http.Request) bool {
+	extension := r.Header.Get(assistantwire.RoleHeader) == roleExtension &&
+		r.Header.Get(assistantwire.ExtensionHeader) != ""
+	if requestrole.Full(r) || extension {
+		return true
+	}
+	apierr.Write(w, http.StatusForbidden, errors.New("only the user or an extension granted "+extwire.ScopeSpaces+" changes this"))
+	return false
 }
 
 var sessionIDRe = lazyre.New(`^[A-Za-z0-9._-]{1,128}$`)

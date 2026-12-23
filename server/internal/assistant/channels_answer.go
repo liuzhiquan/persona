@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/kernel/assembly"
+	"github.com/nwverse/persona/server/internal/assistant/suggestnext"
 	"github.com/nwverse/persona/server/internal/assistant/turnread"
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -272,6 +274,30 @@ type busTranscript struct {
 	machine, session string
 }
 
+func (s *Service) suggestNext() *suggestnext.Component {
+	if c := s.nextSug.Load(); c != nil {
+		return c
+	}
+	s.nextSug.CompareAndSwap(nil, assembly.NewSuggestNext(s, assembly.SuggestNextPorts{
+		DeliveryCloseout: deliveryCloseout,
+		FullItem: func(ctx context.Context, machine, sid, id string) (proto.Item, error) {
+			return busTranscript{s: s, machine: machine, session: sid}.Full(ctx, id)
+		},
+		LastTurn: func(items []proto.Item) []proto.Item { _, last := splitLastTurn(items); return last },
+		Models:   s.models,
+		NextSuggestionsOn: func(ctx context.Context) bool {
+			v := s.settings(ctx).NextSuggestions
+			return v != nil && *v
+		},
+		PublishSessions: s.publishSessions,
+		SessionWatched: func(machine, sid string) bool {
+			return s.devs != nil && s.devs.Watched(machine, sid)
+		},
+		TurnFailed: func(sess proto.Session) bool { text, _ := latestTurnError(sess); return text != "" },
+	}))
+	return s.nextSug.Load()
+}
+
 func (b busTranscript) ItemsAfter(ctx context.Context, after int) ([]proto.Item, bool, int, string, error) {
 	var res struct {
 		Items     []proto.Item `json:"items"`
@@ -305,10 +331,7 @@ func (s *Service) finishChannelRun(r *channel.Run, res *channel.Result) (unrelat
 		// Its answer is about to go out, so a later message must not fold this run in. It is marked before waiting
 		// for prog.mu: a progress update may hold that lock for a while; marked after it, a message that came in
 		// that time folded this run in and the same answer went out twice.
-		if c.answering == nil {
-			c.answering = map[string]bool{}
-		}
-		c.answering[r.ID] = true
+		c.mem.SetAnswering(r.ID, true)
 	}
 	c.mu.Unlock()
 	if prog == nil {
@@ -319,7 +342,7 @@ func (s *Service) finishChannelRun(r *channel.Run, res *channel.Result) (unrelat
 	}
 	defer func() {
 		c.mu.Lock()
-		delete(c.answering, r.ID)
+		c.mem.SetAnswering(r.ID, false)
 		c.mu.Unlock()
 	}()
 	prog.mu.Lock()
@@ -387,16 +410,8 @@ func (s *Service) finishChannelRun(r *channel.Run, res *channel.Result) (unrelat
 		prog.finished = true
 		delete(c.live, r.ID)
 		c.st.Runs = slices.DeleteFunc(c.st.Runs, func(o *channel.Run) bool { return o == r })
-		if c.answered == nil {
-			c.answered = map[[2]string]time.Time{}
-		}
-		for k, at := range c.answered {
-			if now.Sub(at) > time.Hour {
-				delete(c.answered, k)
-			}
-		}
 		if r.MarksAnswered(res) {
-			c.answered[[2]string{r.MachineID, r.SessionID}] = now
+			c.mem.MarkAnswered(r.MachineID, r.SessionID, now)
 		}
 	}
 	others := channel.ActiveAnswers(c.st.Runs, r.Channel) > 0
@@ -410,7 +425,7 @@ func (s *Service) finishChannelRun(r *channel.Run, res *channel.Result) (unrelat
 	}
 	close(prog.done)
 	if id := r.Ext["clarify"]; id != "" {
-		s.clarificationChannelEnded(id, r.ID)
+		clarifyFlow.ChannelEnded(clarifyPortFor(s), id, r.ID)
 	}
 	s.channelsChanged()
 	if ts, ok := sink.(channelTyping); ok && !others {
@@ -448,8 +463,7 @@ func (s *Service) channelAnswered(ctx context.Context, machine, session string) 
 			return true
 		}
 	}
-	at, ok := c.answered[[2]string{machine, session}]
-	return ok && c.clock().Sub(at) < window
+	return c.mem.AnsweredWithin(machine, session, window, c.clock())
 }
 
 // transientRetryTurn is a failed turn the mechanical auto-continue loop will retry, suppressing intermediate mirrors.
@@ -499,4 +513,100 @@ func emptyAnswer(l i18n.Lang, stopped string) string {
 		return i18n.T(l, "assistant-channels_runs.no_text_stopped", i18n.Args{"reason": stopped})
 	}
 	return i18n.T(l, "assistant-channels_runs.no_text")
+}
+
+// recalledResult is the end of a run whose message the owner recalled: no answer, its progress message closed.
+func recalledResult() *channel.Result { return &channel.Result{Quiet: true, End: channel.EndRecalled} }
+
+// recallChannelRun takes a message the owner recalled (ref, the chat app's id; msgID its client_msg_id) out of the
+// run answering it (#5248). A run that answers only it ends as EndRecalled with no answer, and once the message is in
+// the conversation its turn is interrupted, as /stop does (one still queued behind another turn is not: that would
+// stop the other). A run that answers others too goes on without it. A run whose answer is going out, or that was
+// answered already (held), is left alone; a message not taken yet is held back by the caller.
+func (s *Service) recallChannelRun(ch, ref, msgID string) {
+	if ref == "" {
+		return
+	}
+	c := &s.chans
+	c.mu.Lock()
+	s.loadChannelStateLocked(context.Background())
+	var r *channel.Run
+	for _, o := range c.st.Runs {
+		if o.Channel == ch && (o.ReplyTo == ref || slices.ContainsFunc(o.Folded, func(f channel.Folded) bool { return f.ReplyTo == ref })) {
+			r = o
+			break
+		}
+	}
+	if r == nil || r.Held || r.Recalled || c.mem.Answering(r.ID) {
+		c.mu.Unlock()
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	if gone, ok := r.Unfold(ref, msgID); ok {
+		s.saveChannelStateLocked()
+		c.mu.Unlock()
+		s.logf("channels: %s: a message recalled; the others are still answered", r.ID)
+		if sink, _ := s.sinkFor(ctx, ch); sink != nil {
+			if rs, ok := sink.(channelRecall); ok {
+				rs.recalled(ctx, gone)
+			}
+		}
+		s.channelsChanged()
+		return
+	}
+	r.Recalled = true
+	s.saveChannelStateLocked()
+	prog := c.live[r.ID]
+	in := prog != nil && prog.from != 0
+	pending := r.ReceiptPending
+	c.mu.Unlock()
+	if pending {
+		s.finishChannelRun(r, recalledResult()) // the current turn may belong to another request
+		return
+	}
+	if !in {
+		in = s.runMessageIn(ctx, r)
+	}
+	s.logf("channels: %s: its message recalled; the turn is stopped (in the conversation: %v)", r.ID, in)
+	s.finishChannelRun(r, recalledResult()) // not watched yet: its first check ends it
+	if !in {
+		return
+	}
+	if err := s.call(ctx, r.MachineID, "session.interrupt", map[string]any{"session_id": r.SessionID}, nil); err != nil {
+		s.logf("channels: %s: interrupt after the recall: %v", r.ID, err)
+	}
+}
+
+// runMessageIn: the run's message is in its conversation now (false when that can't be read).
+func (s *Service) runMessageIn(ctx context.Context, r *channel.Run) bool {
+	c := &s.chans
+	c.mu.Lock()
+	base, baseHistory := r.Base, r.BaseHistory
+	msgIDs := slices.Clone(r.MsgIDs)
+	head, probe := r.Head, r.Probe
+	c.mu.Unlock()
+	var res struct {
+		Items   []proto.Item `json:"items"`
+		ToSeq   int          `json:"to_seq"`
+		History string       `json:"history"`
+	}
+	if s.call(ctx, r.MachineID, DeviceSessionItems, map[string]any{"session_id": r.SessionID, "after_seq": base, "lazy_images": true}, &res) != nil {
+		return false
+	}
+	if head || len(msgIDs) == 0 && probe == "" {
+		return len(res.Items) > 0 // a new conversation's first message: in once it has anything
+	}
+	c.mu.Lock()
+	_, ok := r.Find(res.Items, nil)
+	c.mu.Unlock()
+	if ok || base <= 0 || len(msgIDs) == 0 {
+		return ok
+	}
+	historyChanged := baseHistory != "" && res.History != "" && res.History != baseHistory
+	shrunk := res.ToSeq > 0 && res.ToSeq < base
+	if !historyChanged && !shrunk {
+		return false
+	}
+	return len(channel.LocateItemsByMsgID(ctx, busTranscript{s: s, machine: r.MachineID, session: r.SessionID}, msgIDs)) > 0
 }

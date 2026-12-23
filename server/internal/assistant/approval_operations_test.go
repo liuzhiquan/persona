@@ -28,7 +28,7 @@ func TestClarifiedApprovalRejectsStaleSetting(t *testing.T) {
 	if len(cards) != 1 || !cards[0].CanClarify {
 		t.Fatalf("setting card = %+v", cards)
 	}
-	if err := ft.s.clarify(context.Background(), cards[0].ID, "Why change this?", "owner-setting-question", nil); err != nil {
+	if err := clarifyFlow.ClarifyAt(clarifyPortFor(ft.s), context.Background(), cards[0].ID, "Why change this?", "owner-setting-question", nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -68,7 +68,7 @@ func TestClarifiedModelTierApprovalKeepsOriginalRevisionGuard(t *testing.T) {
 	if len(cards) != 1 || !cards[0].CanClarify {
 		t.Fatalf("model-tier card = %+v", cards)
 	}
-	if err := ft.s.clarify(context.Background(), cards[0].ID, "Why remove this preset?", "owner-tier-question", nil); err != nil {
+	if err := clarifyFlow.ClarifyAt(clarifyPortFor(ft.s), context.Background(), cards[0].ID, "Why remove this preset?", "owner-tier-question", nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -112,7 +112,7 @@ func TestRepositoryAddRechecksDuplicateAfterClarification(t *testing.T) {
 	if !ok || !card.CanClarify {
 		t.Fatalf("repository card = %+v, %v", card, ok)
 	}
-	if err := s.clarify(context.Background(), card.ID, "Which repository is this?", "owner-repository-question", nil); err != nil {
+	if err := clarifyFlow.ClarifyAt(clarifyPortFor(s), context.Background(), card.ID, "Which repository is this?", "owner-repository-question", nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	select {

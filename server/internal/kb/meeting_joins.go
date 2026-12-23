@@ -1,6 +1,7 @@
 package kb
 
 import (
+	"context"
 	"slices"
 	"strings"
 	"sync"
@@ -219,8 +220,11 @@ func (s *Store) recordingWindows() []*Recording {
 // foldedMeetingFiles reports whether a file of the data dir (rel, slash-separated) is a folded meeting's item: the
 // searches pass over it as List leaves it out. The fold is read once, when the first meetings file is asked about, so
 // a search that reaches none pays nothing; safe to ask from several goroutines.
-func (e *Engine) foldedMeetingFiles() func(rel string) bool {
-	fold := sync.OnceValue(func() meetingFold { return e.meetingFold(e.Store.Items(KindMeeting)) })
+func (e *Engine) foldedMeetingFiles(ctx context.Context) func(rel string) bool {
+	fold := sync.OnceValue(func() meetingFold {
+		items, _ := e.Store.ItemsContext(ctx, KindMeeting)
+		return e.meetingFold(items)
+	})
 	return func(rel string) bool {
 		kind, id, ok := entryOf(rel)
 		return ok && kind == KindMeeting && fold().folds(id)

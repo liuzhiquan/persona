@@ -15,11 +15,11 @@ import (
 
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extension/host"
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// TestOpGuardShimBlocksInteractiveAndAllowsSafe verifies the PATH shim blocks interactive op commands with clear
-// guidance while delegating --version and whoami to the real op binary without recursion.
+// TestOpGuardShimBlocksInteractiveAndAllowsSafe verifies the PATH shim blocks interactive op commands but delegates --version and whoami.
 func TestOpGuardShimBlocksInteractiveAndAllowsSafe(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX sh shim")
@@ -244,7 +244,7 @@ sleep 30
 		ID: "onepassword", Version: "0.4.6", Revision: 1, Keep: extension.KeepAlways,
 		Command: "ext-probe", Init: proto.PluginNodeInitPayload(initRaw),
 	}
-	run, err := ph.run(spec, specSum(spec))
+	run, err := ph.run(spec, nodekit.PluginSpecSum(spec))
 	if err != nil {
 		t.Fatalf("pluginHost.run: %v", err)
 	}

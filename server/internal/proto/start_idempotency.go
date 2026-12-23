@@ -54,3 +54,22 @@ func KeyOfStart(params any) StartIdempotencyKey {
 	}
 	return ""
 }
+
+// ParamsHasVisitor reports whether a node RPC params payload carries the manager-vouched visitor mark.
+func ParamsHasVisitor(params any) bool {
+	if params == nil {
+		return false
+	}
+	if m, ok := params.(map[string]any); ok {
+		v, _ := m["visitor"].(bool)
+		return v
+	}
+	raw, err := json.Marshal(params)
+	if err != nil {
+		return false
+	}
+	var fields struct {
+		Visitor bool `json:"visitor"`
+	}
+	return json.Unmarshal(raw, &fields) == nil && fields.Visitor
+}

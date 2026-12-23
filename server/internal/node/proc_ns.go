@@ -1,7 +1,7 @@
 package node
 
 import (
-	"github.com/nwverse/persona/server/internal/agentexec/termhost/herdr/classic"
+	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/herdr/classic"
 )
 
 // pidNSState is the closed set of how a peer process's PID namespace relates

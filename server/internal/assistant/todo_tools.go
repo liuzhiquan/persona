@@ -1157,6 +1157,9 @@ func (s *Service) todoMatchesConversation(ctx context.Context, t Todo, convID st
 		return false
 	}
 	for _, a := range t.Agents {
+		if ctx.Err() != nil {
+			return false
+		}
 		if a.MachineID != "" && a.SessionID != "" && s.custodyIsDescendant(ctx, "", convID, a.MachineID, a.SessionID) {
 			return true
 		}

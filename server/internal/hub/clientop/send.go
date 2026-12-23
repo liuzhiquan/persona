@@ -10,6 +10,26 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
+var reservedSendFields = []string{
+	"creation_id", "incarnation", "caller", "submission", "share_authority", "skill_owner",
+	"owner_subject", "owner_approval_handled", "launcher_note", "todo_creation_id", "share_mode",
+	"share_delegation", "relay_from", "relay_from_machine", "relay_from_runtime",
+	"clear_content_taint", "content_taint", "visitor", "relay_from_session",
+}
+
+// StripReservedSendFields removes internal hub/manager/share metadata fields case-insensitively so
+// neither HTTP callers nor direct internal callers can spoof them into downstream Go struct unmarshals.
+func StripReservedSendFields(p map[string]any) {
+	for k := range p {
+		for _, reserved := range reservedSendFields {
+			if strings.EqualFold(k, reserved) {
+				delete(p, k)
+				break
+			}
+		}
+	}
+}
+
 // KeepableConflictCode reports whether a 409 send refusal should be handed to assistant.keep_undelivered so the
 // owner's message is retained safely rather than dropped on the floor (busy, compacting, or Antigravity sign-in
 // required; #10194, #33481).
@@ -79,6 +99,18 @@ func SendWait(p map[string]any, s proto.Session) time.Duration {
 		return proto.LauncherRefreshSendWait
 	}
 	return 90 * time.Second
+}
+
+// SentSession is the session a delivered send's answer (status, body) names besides the one it went to: the thread a
+// waiting Codex's first message began (node/codex_waiting_shim.go), which carries that row on from then on.
+func SentSession(status int, body []byte) (proto.Session, bool) {
+	var reply struct {
+		Session *proto.Session `json:"session"`
+	}
+	if status != http.StatusOK || json.Unmarshal(body, &reply) != nil || reply.Session == nil || reply.Session.SessionID == "" {
+		return proto.Session{}, false
+	}
+	return *reply.Session, true
 }
 
 // ConvergeSendResult classifies a buffered send response into its message send state,

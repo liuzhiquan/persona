@@ -7,10 +7,10 @@ import (
 	"path/filepath"
 	"time"
 
-	herdr "github.com/nwverse/persona/server/internal/agentexec/termhost/herdr"
 	classicherdr "github.com/nwverse/persona/server/internal/herdr"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/node/agentexec/cursor"
+	herdr "github.com/nwverse/persona/server/internal/node/agentexec/termhost/herdr"
 	"github.com/nwverse/persona/server/internal/node/launchhook"
 	"github.com/nwverse/persona/server/internal/node/secgate"
 	"github.com/nwverse/persona/server/internal/nodeclient"
@@ -41,6 +41,14 @@ func withDispatchReadonlyEnv(cmd string, readonly bool) string {
 		return localEnvironment(nodeclient.DispatchReadonlyEnv, "1", cmd)
 	}
 	return cmd
+}
+
+func withVisitorEnv(cmd string, visitor bool) string {
+	if !visitor {
+		return cmd
+	}
+	cmd = localEnvironment("ENABLE_TOOL_SEARCH", "false", cmd)
+	return localEnvironment("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1", cmd)
 }
 
 // dquote quotes s for a POSIX shell without apostrophes (herdr refuses them); body in herdr/resume_core.go.
@@ -243,6 +251,12 @@ func (d resumeBuildDeps) MCPConfigPath() string { return d.n.agentMCPConfig() }
 func (d resumeBuildDeps) AllowedTools(plugin string) string {
 	return d.n.agentAllowedToolsWith(plugin)
 }
+func (d resumeBuildDeps) VisitorAllowedTools() string {
+	return d.n.assistantTools(!d.n.hubSupportsPersonaContracts())
+}
+func (d resumeBuildDeps) VisitorClaudeSettings(id, cwd, configDir, settings string, personaHooks bool) (string, error) {
+	return d.n.visitorSettingsFile(id, cwd, configDir, settings, personaHooks)
+}
 func (d resumeBuildDeps) ReadonlyHooksPlugin() string { return d.n.readonlyHooksPlugin() }
 func (d resumeBuildDeps) MCPSuffix(spec herdr.Launch, q func(string) string) string {
 	return d.n.agentMCPCommandSuffix(spec, q)
@@ -372,7 +386,7 @@ func (d resumeBuildDeps) StateView(id string) (herdr.BackfillState, bool) {
 	return herdr.BackfillState{
 		PersonaTab: st.PersonaTab, Pane: st.Pane, Launcher: st.Launcher, Model: st.Model,
 		ModelEffort: st.ModelEffort, AppMode: st.AppMode, AppModeExplicit: st.AppModeExplicit,
-		DispatchReadonly: st.DispatchReadonly, PlanThen: st.PlanThen, ConfigDir: st.ConfigDir,
+		DispatchReadonly: st.DispatchReadonly, Visitor: st.Visitor, PlanThen: st.PlanThen, ConfigDir: st.ConfigDir,
 		Cwd: st.Cwd, TaskInstructionFile: st.TaskInstructionFile, TaskInstructions: st.TaskInstructions,
 		TaskInstructionChannel: st.TaskInstructionChannel, MCPPolicy: st.MCPPolicy, StartedAt: st.StartedAt,
 	}, true

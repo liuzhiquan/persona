@@ -723,6 +723,9 @@ func (s *Service) overlapAuthorizedAgentSendTarget(ctx context.Context, caller s
 	}
 	var allowed []TodoAgent
 	for _, agent := range active {
+		if ctx.Err() != nil {
+			return "", false
+		}
 		targetSpace := ""
 		if row, ok := s.session(ctx, agent.MachineID, agent.SessionID); ok {
 			targetSpace = runSpace(row)

@@ -2,12 +2,14 @@ package extmgr
 
 import (
 	"cmp"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/nodeproto"
 )
 
 // MarketView is a market as the apps list it.
@@ -59,6 +61,10 @@ type CatalogItem struct {
 	Tags               []string                   `json:"tags"`
 	Contributes        map[string][]string        `json:"contributes"`
 	Permissions        []extension.PermissionLine `json:"permissions"`
+	// Kind is the first extension point the entry contributes to (m.Kind()), "extension_pack" for a pack.
+	Kind string `json:"kind,omitempty"`
+	// PackMemberCount is how many extensions an extension pack brings; 0 and omitted for any other entry.
+	PackMemberCount int `json:"pack_member_count,omitempty"`
 	// Problem: why this hub cannot install it (no package for its platform, a newer hub needed); "" when it can.
 	Problem string `json:"problem,omitempty"`
 	// A newer release that needs an updated hub, independent of the active version's installability.
@@ -70,6 +76,27 @@ type CatalogItem struct {
 	InstalledSource string `json:"installed_source,omitempty"`
 	FromThisMarket  bool   `json:"from_this_market,omitempty"`
 	Upgradable      bool   `json:"upgradable,omitempty"`
+}
+
+// catalogResponse is the market catalog as GET /api/v1/extensions/-/catalog answers it. Extensions is the current
+// response key; Plugins is what the legacy /api/v1/plugins path reads (extKey).
+type catalogResponse struct {
+	Markets    any               `json:"markets"`
+	Extensions *[]CatalogItem    `json:"extensions,omitempty"`
+	Plugins    *[]CatalogItem    `json:"plugins,omitempty"`
+	Platform   string            `json:"platform"`
+	Edition    nodeproto.Edition `json:"edition"`
+}
+
+// newCatalogResponse builds the catalog answer for r under edition, with items under the key r expects.
+func newCatalogResponse(r *http.Request, markets any, items []CatalogItem, edition nodeproto.Edition) catalogResponse {
+	resp := catalogResponse{Markets: markets, Platform: extension.Platform(), Edition: edition}
+	if legacyExtensionRequest(r) {
+		resp.Plugins = &items
+	} else {
+		resp.Extensions = &items
+	}
+	return resp
 }
 
 // marketBefore orders markets: the official one first, then by when they were added.
@@ -216,7 +243,7 @@ func (h *Manager) catalogCandidate(l i18n.Lang, s *marketState, e *extension.Mar
 	m := e.Parsed
 	it := CatalogItem{Replaces: e.Replaces, Market: s.rec.ID, MarketName: marketName(l, s.rec), ID: m.ID, Name: ts.Name(l, m.Name), Version: m.Version, Description: ts.Description(l, m.Description),
 		Publisher: m.Publisher, Homepage: m.Homepage, Clients: m.Clients, IconURL: catalogIconURL(s.rec.ID, e), Downloads: e.Downloads, DownloadsUpdatedAt: s.index.DownloadsUpdatedAt,
-		Tags: append([]string{}, ts.Tags(l, e.Tags)...)}
+		Tags: append([]string{}, ts.Tags(l, e.Tags)...), Kind: m.Kind(), PackMemberCount: len(m.ExtensionPack)}
 	verified := marketVerified(s.rec)
 	if verified {
 		if version, reason := e.LatestIncompatible(); reason != nil {

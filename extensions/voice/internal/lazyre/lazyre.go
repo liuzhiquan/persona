@@ -62,10 +62,6 @@ func (r *Regexp) FindStringSubmatchIndex(s string) []int {
 	return r.Regexp().FindStringSubmatchIndex(s)
 }
 
-func (r *Regexp) FindAllStringIndex(s string, n int) [][]int {
-	return r.Regexp().FindAllStringIndex(s, n)
-}
-
 func (r *Regexp) Find(b []byte) []byte { return r.Regexp().Find(b) }
 
 func (r *Regexp) ReplaceAllString(src, repl string) string {

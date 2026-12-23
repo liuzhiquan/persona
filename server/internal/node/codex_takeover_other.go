@@ -5,7 +5,7 @@ package node
 import (
 	"context"
 
-	"github.com/nwverse/persona/server/internal/agentexec/codex/codextakeover"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codextakeover"
 )
 
 func (*Node) stopCodexWriter(context.Context, codexWriter) error {

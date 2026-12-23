@@ -344,7 +344,7 @@ func TestExtensionBriefWaitsOnlyOnCardsItMaySee(t *testing.T) {
 		{ID: "w-noted", Title: "noted"}, {ID: "w-unknown", Title: "unknown"},
 	}}
 	items := []assistantwire.FeedItem{card("i-brief", modapi.FeedKindBrief, "", historyAt, brief)}
-	out, _, _ := ExtensionFeed(New(h), context.Background(), items, map[string]*testPlan{}, planTasks)
+	out, _, _ := ExtensionFeed(New(h), context.Background(), items, map[string]*testPlan{}, planTasks, planParents)
 	if len(out) != 1 {
 		t.Fatalf("items %v, want the brief", ids(out))
 	}

@@ -19,7 +19,7 @@ func TestProgramDuplexLatencyAtAppSocket(t *testing.T) {
 	var audio, clear, tool []time.Duration
 	for i := 1; i <= 20; i++ {
 		if !t.Run(fmt.Sprintf("call-%02d", i), func(t *testing.T) {
-			firstPCM, cleared, result := measureDuplexTurn(t)
+			firstPCM, cleared, result := measureProgramDuplexTurn(t)
 			audio = append(audio, firstPCM)
 			clear = append(clear, cleared)
 			tool = append(tool, result)
@@ -31,7 +31,7 @@ func TestProgramDuplexLatencyAtAppSocket(t *testing.T) {
 		if len(samples) == 0 {
 			return // A subtest filter can select no calls.
 		}
-		p50, p95 := duplexPercentiles(samples)
+		p50, p95 := programDuplexPercentiles(samples)
 		t.Logf("synthetic loopback %s n=%d p50=%s p95=%s", name, len(samples), p50, p95)
 	}
 	report("pause_to_first_audio", audio)
@@ -40,7 +40,7 @@ func TestProgramDuplexLatencyAtAppSocket(t *testing.T) {
 }
 
 // Nearest rank over a nonempty sample, in place.
-func duplexPercentiles(samples []time.Duration) (time.Duration, time.Duration) {
+func programDuplexPercentiles(samples []time.Duration) (time.Duration, time.Duration) {
 	slices.Sort(samples)
 	n := len(samples)
 	return samples[(50*n-1)/100], samples[(95*n-1)/100]
@@ -51,15 +51,15 @@ func TestProgramDuplexPercentiles(t *testing.T) {
 	for i := 100; i > 0; i-- {
 		samples = append(samples, time.Duration(i)*time.Millisecond)
 	}
-	if p50, p95 := duplexPercentiles(samples); p50 != 50*time.Millisecond || p95 != 95*time.Millisecond {
+	if p50, p95 := programDuplexPercentiles(samples); p50 != 50*time.Millisecond || p95 != 95*time.Millisecond {
 		t.Fatalf("unexpected ranks %s and %s", p50, p95)
 	}
-	if p50, p95 := duplexPercentiles(samples[:1]); p50 != time.Millisecond || p95 != p50 {
+	if p50, p95 := programDuplexPercentiles(samples[:1]); p50 != time.Millisecond || p95 != p50 {
 		t.Fatalf("unexpected single sample %s and %s", p50, p95)
 	}
 }
 
-func measureDuplexTurn(t *testing.T) (firstPCM, cleared, result time.Duration) {
+func measureProgramDuplexTurn(t *testing.T) (firstPCM, cleared, result time.Duration) {
 	t.Helper()
 	paused := make(chan *websocket.Conn, 1)
 	silence := b64(tone(320, 0))

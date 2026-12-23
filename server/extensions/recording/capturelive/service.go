@@ -41,6 +41,7 @@ type Service struct {
 	captionAsk CaptionAskHandler
 	ownerAsked OwnerAskedHandler
 	eventSink  LiveEventSink
+	hubRefs    HubSegmentsLoader
 
 	maxRequestBytes int64
 
@@ -73,6 +74,12 @@ type Service struct {
 	// streams tracks open feed connections for deterministic drain.
 	feedMu sync.Mutex
 	feeds  map[*feedConn]struct{}
+
+	// subMu guards per-recording event subscribers (the phone audio socket)
+	// and the latest caption state that GET …/live reports.
+	subMu    sync.RWMutex
+	subs     map[string]map[*feedSubscription]struct{}
+	interims map[string]*LiveInterim
 
 	// server is the root mux; handlers are split per file.
 	mux *http.ServeMux
@@ -115,12 +122,15 @@ func New(opts ...Option) (*Service, error) {
 		captionAsk:      cfg.captionAsk,
 		ownerAsked:      cfg.ownerAsked,
 		eventSink:       cfg.eventSink,
+		hubRefs:         cfg.hubSegments,
 		maxRequestBytes: cfg.maxRequestBytes,
 		active:          map[*activity]struct{}{},
 		idLocks:         map[string]*idLock{},
 		recs:            map[string]*recordingState{},
 		liveRuns:        map[string]*LiveTranscriber{},
 		feeds:           map[*feedConn]struct{}{},
+		subs:            map[string]map[*feedSubscription]struct{}{},
+		interims:        map[string]*LiveInterim{},
 		mux:             http.NewServeMux(),
 	}
 	s.routes()

@@ -30,21 +30,61 @@ func init() {
 		RouteOverviewOutlinePromptGet, RouteOverviewOutlinePromptPut, RouteOverviewOutlinePromptDelete)
 }
 
-// Closed vocabularies of the outline. Unknown values are rejected by the manager and by the table's CHECKs.
+// OutlineNodeKind is a node's level: a group, a subgroup, or one of the two kinds of item (a question settled in a
+// conversation, or a reference to a task). The manager and the table's CHECK refuse any other value.
+type OutlineNodeKind string
+
 const (
-	OutlineKindGroup    = "group"
-	OutlineKindSubgroup = "subgroup"
-	OutlineKindQuestion = "question"
-	OutlineKindTaskRef  = "task_ref"
+	OutlineKindGroup    OutlineNodeKind = "group"
+	OutlineKindSubgroup OutlineNodeKind = "subgroup"
+	OutlineKindQuestion OutlineNodeKind = "question"
+	OutlineKindTaskRef  OutlineNodeKind = "task_ref"
+)
 
-	OutlineSourceTask = "task"
-	OutlineSourceChat = "chat"
+// Valid says whether k is one of the four kinds.
+func (k OutlineNodeKind) Valid() bool {
+	switch k {
+	case OutlineKindGroup, OutlineKindSubgroup, OutlineKindQuestion, OutlineKindTaskRef:
+		return true
+	}
+	return false
+}
 
-	OutlineStatusConcluded  = "concluded"
-	OutlineStatusInProgress = "in_progress"
-	OutlineStatusBlocked    = "blocked"
-	OutlineStatusInterrupt  = "interrupted"
+// Leaf says whether k is an item (a question or a task reference) rather than a group or subgroup.
+func (k OutlineNodeKind) Leaf() bool { return k == OutlineKindQuestion || k == OutlineKindTaskRef }
 
+// OutlineSourceKind is where a node came from: a task or a conversation.
+type OutlineSourceKind string
+
+const (
+	OutlineSourceTask OutlineSourceKind = "task"
+	OutlineSourceChat OutlineSourceKind = "chat"
+)
+
+// Valid says whether s is one of the two sources.
+func (s OutlineSourceKind) Valid() bool { return s == OutlineSourceTask || s == OutlineSourceChat }
+
+// OutlineNodeStatus is where a node's question or task stands.
+type OutlineNodeStatus string
+
+const (
+	OutlineStatusConcluded  OutlineNodeStatus = "concluded"
+	OutlineStatusInProgress OutlineNodeStatus = "in_progress"
+	OutlineStatusBlocked    OutlineNodeStatus = "blocked"
+	OutlineStatusInterrupt  OutlineNodeStatus = "interrupted"
+)
+
+// Valid says whether s is one of the four statuses.
+func (s OutlineNodeStatus) Valid() bool {
+	switch s {
+	case OutlineStatusConcluded, OutlineStatusInProgress, OutlineStatusBlocked, OutlineStatusInterrupt:
+		return true
+	}
+	return false
+}
+
+// The outline's other vocabularies: views, groupings, day buckets and the global prompt scope.
+const (
 	// Views are the five tabs: all, unread (concluded and not acknowledged), read, active_blocked (in progress,
 	// blocked or interrupted) and cleared.
 	OutlineViewAll           = "all"
@@ -65,29 +105,35 @@ const (
 	OutlinePromptScopeGlobal = "global"
 )
 
+// PurposeOverviewOutline is the model use the outline's automatic extraction runs on (models.PurposeOverviewOutline,
+// listed under Sorting; internal/assistant/overviewoutline/trigger.go). The owner may switch it off (PurposeCanDisable).
+const PurposeOverviewOutline = "overview.outline"
+
 // OutlineNodeID names one outline node.
 type OutlineNodeID string
 
-// OutlineNode is one outline row. Read is derived by the manager (acknowledged at the current revision); clients
-// never compute it. Children are filled only in the tree answer of GET /overview-outline.
+// OutlineNode is one outline row. Read (acknowledged at the current revision) and Cleared are derived by the manager;
+// clients never compute them from the timestamps, which are zero (and left out) when the state is off. AckedAt is the
+// last acknowledgement and may outlive Read when a later conclusion raised the revision. Children are filled only in the tree answer of GET /overview-outline.
 type OutlineNode struct {
 	ID                   OutlineNodeID          `json:"id"`
 	DirectionID          wireids.ConversationID `json:"direction_id"`
 	ParentID             OutlineNodeID          `json:"parent_id,omitempty"`
 	SortOrder            int64                  `json:"sort_order"`
 	ActivityDate         string                 `json:"activity_date"`
-	Kind                 string                 `json:"kind"`
-	SourceKind           string                 `json:"source_kind"`
+	Kind                 OutlineNodeKind        `json:"kind"`
+	SourceKind           OutlineSourceKind      `json:"source_kind"`
 	Title                string                 `json:"title"`
 	Summary              string                 `json:"summary,omitempty"`
-	Status               string                 `json:"status"`
+	Status               OutlineNodeStatus      `json:"status"`
 	SourceConversationID wireids.ConversationID `json:"source_conversation_id,omitempty"`
 	SourceMessageAnchor  string                 `json:"source_message_anchor,omitempty"`
 	SourceTodoID         wireids.TodoID         `json:"source_todo_id,omitempty"`
 	Revision             int64                  `json:"revision"`
 	Read                 bool                   `json:"read"`
-	AckedAt              *time.Time             `json:"acked_at,omitempty"`
-	ClearedAt            *time.Time             `json:"cleared_at,omitempty"`
+	AckedAt              time.Time              `json:"acked_at,omitzero"`
+	Cleared              bool                   `json:"cleared"`
+	ClearedAt            time.Time              `json:"cleared_at,omitzero"`
 	UserAdded            bool                   `json:"user_added"`
 	UserLocked           bool                   `json:"user_locked"`
 	UpdatedAt            time.Time              `json:"updated_at"`
@@ -126,11 +172,11 @@ type OutlineNodeAdd struct {
 	DirectionID          wireids.ConversationID `json:"direction_id"`
 	ParentID             OutlineNodeID          `json:"parent_id,omitempty"`
 	GroupTitle           string                 `json:"group_title,omitempty"`
-	Kind                 string                 `json:"kind,omitempty"`
-	SourceKind           string                 `json:"source_kind,omitempty"`
+	Kind                 OutlineNodeKind        `json:"kind,omitempty"`
+	SourceKind           OutlineSourceKind      `json:"source_kind,omitempty"`
 	Title                string                 `json:"title"`
 	Summary              string                 `json:"summary,omitempty"`
-	Status               string                 `json:"status,omitempty"`
+	Status               OutlineNodeStatus      `json:"status,omitempty"`
 	SourceConversationID wireids.ConversationID `json:"source_conversation_id,omitempty"`
 	SourceMessageAnchor  string                 `json:"source_message_anchor,omitempty"`
 	SourceTodoID         wireids.TodoID         `json:"source_todo_id,omitempty"`
@@ -139,13 +185,13 @@ type OutlineNodeAdd struct {
 // OutlineNodeEdit is the body of PATCH /nodes/{id}: rename, re-summarize, move or reorder any level. Every edit
 // locks the node so automatic summarization never overwrites it. ParentID "" with MoveToRoot moves to the top level.
 type OutlineNodeEdit struct {
-	Title      *string        `json:"title,omitempty"`
-	Summary    *string        `json:"summary,omitempty"`
-	Status     *string        `json:"status,omitempty"`
-	ParentID   *OutlineNodeID `json:"parent_id,omitempty"`
-	SortOrder  *int64         `json:"sort_order,omitempty"`
-	Kind       *string        `json:"kind,omitempty"`
-	MoveToRoot bool           `json:"move_to_root,omitempty"`
+	Title      *string            `json:"title,omitempty"`
+	Summary    *string            `json:"summary,omitempty"`
+	Status     *OutlineNodeStatus `json:"status,omitempty"`
+	ParentID   *OutlineNodeID     `json:"parent_id,omitempty"`
+	SortOrder  *int64             `json:"sort_order,omitempty"`
+	Kind       *OutlineNodeKind   `json:"kind,omitempty"`
+	MoveToRoot bool               `json:"move_to_root,omitempty"`
 }
 
 // OutlineClearRead is the body of POST /clear-read; an empty direction clears read leaves in every direction.
@@ -158,11 +204,11 @@ type OutlineCandidate struct {
 	SourceKey            string                 `json:"source_key"`
 	Group                string                 `json:"group"`
 	Subgroup             string                 `json:"subgroup,omitempty"`
-	Kind                 string                 `json:"kind,omitempty"`
-	SourceKind           string                 `json:"source_kind,omitempty"`
+	Kind                 OutlineNodeKind        `json:"kind,omitempty"`
+	SourceKind           OutlineSourceKind      `json:"source_kind,omitempty"`
 	Title                string                 `json:"title"`
 	Summary              string                 `json:"summary,omitempty"`
-	Status               string                 `json:"status"`
+	Status               OutlineNodeStatus      `json:"status"`
 	ActivityDate         string                 `json:"activity_date,omitempty"`
 	SourceConversationID wireids.ConversationID `json:"source_conversation_id,omitempty"`
 	SourceMessageAnchor  string                 `json:"source_message_anchor,omitempty"`
@@ -186,13 +232,14 @@ type OutlineIngestResult struct {
 }
 
 // OutlinePromptConfig is the answer of GET /prompt-config and the body of PUT /prompt-config. Inherited says the
-// scope has no row of its own and shows its fallback; EffectivePrompt is the full prompt the extractor would use.
+// scope has no row of its own and shows its fallback, and then UpdatedAt is zero (left out). EffectivePrompt is the
+// full prompt the extractor uses: the built-in rules, the global rules and, for a direction with rules of its own, those.
 type OutlinePromptConfig struct {
-	Scope                  string     `json:"scope"`
-	CustomInstructions     string     `json:"custom_instructions"`
-	RequireExplicitSubject bool       `json:"require_explicit_subject"`
-	Inherited              bool       `json:"inherited,omitempty"`
-	InheritedFrom          string     `json:"inherited_from,omitempty"`
-	UpdatedAt              *time.Time `json:"updated_at,omitempty"`
-	EffectivePrompt        string     `json:"effective_prompt,omitempty"`
+	Scope                  string    `json:"scope"`
+	CustomInstructions     string    `json:"custom_instructions"`
+	RequireExplicitSubject bool      `json:"require_explicit_subject"`
+	Inherited              bool      `json:"inherited,omitempty"`
+	InheritedFrom          string    `json:"inherited_from,omitempty"`
+	UpdatedAt              time.Time `json:"updated_at,omitzero"`
+	EffectivePrompt        string    `json:"effective_prompt,omitempty"`
 }

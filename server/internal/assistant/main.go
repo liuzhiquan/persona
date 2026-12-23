@@ -29,6 +29,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/managerhost"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/nodeupdate"
+	"github.com/nwverse/persona/server/internal/assistant/ownconfig"
 	"github.com/nwverse/persona/server/internal/assistant/owndb"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	"github.com/nwverse/persona/server/internal/assistant/reviews"
@@ -173,10 +174,6 @@ func MainWith(ctx context.Context, build update.Build, stdin io.Reader, h MainHo
 	return run(ctx, build, o)
 }
 
-func tokenTaken(ctx context.Context, hub, token string, client *http.Client, logf func(string, ...any)) error {
-	return managerhost.TokenTaken(ctx, hub, token, client, logf)
-}
-
 // DeployService is PERSONA_ASSISTANT_DEPLOY for the built-in manager as a service of its own on the hub's machine
 // (its unit sets it): the binding in its manager.json, no token on stdin, hub.json's sections its own to take over
 // (the same machine, as for the hub's child).
@@ -205,7 +202,7 @@ func moveConfig(hubDir, file string, drop []string, logf func(string, ...any)) (
 	if err != nil {
 		return nil, fmt.Errorf("configuration: %w (%s)", err, notStarting)
 	}
-	if _, err := readOwnConfig(file); err != nil {
+	if _, err := ownconfig.Read(file, maxSupervisionBatchMinutes); err != nil {
 		return nil, fmt.Errorf("configuration: %s: %w (%s)", file, err, notStarting)
 	}
 	return cfg, nil
@@ -375,13 +372,8 @@ func run(ctx context.Context, build update.Build, o runOptions) error {
 				svc.nodeAnswering.Add(1)
 				defer svc.nodeAnswering.Add(-1)
 			}
-			if err := svc.machineTrust(ctx, machine); err != nil { // not confirmed yet: nothing of the assistant's (machine_trust.go)
-				return nil, true, err
-			}
-			if out, ok, err := svc.logicalHistory().NodeAnswer(ctx, machine, method, params); ok {
-				return out, ok, err
-			}
-			return svc.logicalHistory().NodeRequest(ctx, machine, method, params) // the interactions, the MCP tools (fleet_events.go)
+			// Not confirmed yet: nothing of the assistant's (machine_trust.go). Past that, the interactions and the MCP tools too (fleet_events.go).
+			return svc.logicalHistory().AnswerNode(ctx, machine, method, params, svc.machineTrust)
 		},
 		Event: func(machine, event string, params json.RawMessage) bool {
 			return svc.logicalHistory().NodeEvent(machine, event, params)
@@ -431,7 +423,7 @@ func run(ctx context.Context, build update.Build, o runOptions) error {
 	assistantStore := repositorystore.New(database)
 	modulesOff := ReadModuleSwitch(ctx, assistantStore, logf)
 	var stopForRestart func()
-	if managerRestartSupervised(o.ID, deploy, os.Getpid()) {
+	if managerhost.RestartSupervised(o.ID, deploy, os.Getpid()) {
 		stopForRestart = stop
 	}
 	var restoredHandoverGen atomic.Int64

@@ -19,6 +19,8 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/hub/publicshare"
+	"github.com/nwverse/persona/server/internal/hub/reviewshares"
+	"github.com/nwverse/persona/server/internal/hub/reviewshares/reviewsections"
 	"github.com/nwverse/persona/server/internal/hub/reviewshares/reviewtest"
 )
 
@@ -37,17 +39,17 @@ func TestShareOriginAndIndependentDispatcher(t *testing.T) {
 	cfg.dir = t.TempDir()
 	cfg.Sharing = &SharingConfig{PublicOrigin: "http://share.example.test:18661"}
 	h := &Hub{cfg: cfg}
-	if got, src, dedicated := h.sharingOriginTarget(); got != cfg.Sharing.PublicOrigin || src != "config" || !dedicated {
+	if got, src, dedicated := h.sharing().SharingOriginTarget(); got != cfg.Sharing.PublicOrigin || src != "config" || !dedicated {
 		t.Fatalf("same host different port = (%q, %q, %v), want (%q, config, true)", got, src, dedicated, cfg.Sharing.PublicOrigin)
 	}
 	// Explicit same-origin is allowed and runs in same-origin mode (non-share routes stay on the app).
 	cfg.PublicURL = cfg.Sharing.PublicOrigin
-	if got, src, dedicated := h.sharingOriginTarget(); got != cfg.Sharing.PublicOrigin || src != "config" || dedicated {
+	if got, src, dedicated := h.sharing().SharingOriginTarget(); got != cfg.Sharing.PublicOrigin || src != "config" || dedicated {
 		t.Fatalf("same origin config = (%q, %q, %v), want (%q, config, false)", got, src, dedicated, cfg.Sharing.PublicOrigin)
 	}
 	cfg.PublicURL = "http://share.example.test:18660"
 	called := 0
-	handler := h.sharingDispatcher(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { called++; w.WriteHeader(204) }))
+	handler := h.sharing().SharingDispatcher(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { called++; w.WriteHeader(204) }))
 	for _, p := range []string{"/", "/admin", "/api/v1/health", "/api/v1/auth/tokens", "/api/v1/ws", "/sw.js", "/manifest.webmanifest", "/share/invalid", "/share-assets/missing.js", "/public-share/index.html"} {
 		r := httptest.NewRequest("GET", "http://share.example.test:18661"+p, nil)
 		w := httptest.NewRecorder()
@@ -91,12 +93,12 @@ func TestShareDefaultSameOriginAndZeroCostProtections(t *testing.T) {
 
 	cfg := &Config{PublicURL: "https://app.example.test", dir: dir}
 	h := &Hub{cfg: cfg}
-	if got, src, dedicated := h.sharingOriginTarget(); got != "https://app.example.test" || src != "default" || dedicated {
+	if got, src, dedicated := h.sharing().SharingOriginTarget(); got != "https://app.example.test" || src != "default" || dedicated {
 		t.Fatalf("default sharing target = (%q, %q, %v), want (https://app.example.test, default, false)", got, src, dedicated)
 	}
 
 	called := 0
-	handler := h.sharingDispatcher(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { called++; w.WriteHeader(http.StatusNoContent) }))
+	handler := h.sharing().SharingDispatcher(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { called++; w.WriteHeader(http.StatusNoContent) }))
 
 	// Non-share app paths keep serving the authenticated app on the hub's own origin.
 	for _, p := range []string{"/", "/admin", "/api/v1/health", "/sw.js", "/manifest.webmanifest"} {
@@ -165,18 +167,18 @@ func TestShareDefaultSameOriginAndZeroCostProtections(t *testing.T) {
 		"https://router.home.arpa",
 	} {
 		ph := &Hub{cfg: &Config{PublicURL: raw, dir: dir}}
-		if got := ph.defaultSharingOrigin(); got != "" {
+		if got := ph.sharing().DefaultSharingOrigin(); got != "" {
 			t.Fatalf("defaultSharingOrigin(%q) = %q, want empty", raw, got)
 		}
-		if got := ph.sharingOrigin(); got != "" {
+		if got := ph.sharing().SharingOrigin(); got != "" {
 			t.Fatalf("sharingOrigin(%q) = %q, want empty", raw, got)
 		}
 	}
 	privateMode := &Hub{cfg: &Config{PublicURL: "https://app.example.test", dir: dir, Security: SecurityConfig{PrivateNetworkOnly: true}}}
-	if got := privateMode.defaultSharingOrigin(); got != "" {
+	if got := privateMode.sharing().DefaultSharingOrigin(); got != "" {
 		t.Fatalf("PrivateNetworkOnly defaultSharingOrigin = %q, want empty", got)
 	}
-	if got := privateMode.sharingOrigin(); got != "" {
+	if got := privateMode.sharing().SharingOrigin(); got != "" {
 		t.Fatalf("PrivateNetworkOnly sharingOrigin = %q, want empty", got)
 	}
 }
@@ -279,7 +281,7 @@ func TestShareOriginNormalizesUppercaseDefaultPort(t *testing.T) {
 		}
 		h := &Hub{cfg: cfg}
 		want := publicshare.CanonicalOrigin(pair[1])
-		if got, src, dedicated := h.sharingOriginTarget(); got != want || src != "config" || dedicated {
+		if got, src, dedicated := h.sharing().SharingOriginTarget(); got != want || src != "config" || dedicated {
 			t.Fatalf("sharingOriginTarget() for PublicURL=%q PublicOrigin=%q = (%q, %q, %v), want (%q, config, false)", pair[0], pair[1], got, src, dedicated, want)
 		}
 	}
@@ -293,7 +295,7 @@ func TestShareOriginNormalizesUppercaseDefaultPort(t *testing.T) {
 	cfg.dir = t.TempDir()
 	h := &Hub{cfg: cfg}
 	called := 0
-	handler := h.sharingDispatcher(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handler := h.sharing().SharingDispatcher(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		called++
 		w.WriteHeader(http.StatusNoContent)
 	}))
@@ -311,7 +313,7 @@ func TestShareUnavailablePagesAndFavicons(t *testing.T) {
 		Sharing:   &SharingConfig{PublicOrigin: "https://share.example.com"},
 	}
 	h := &Hub{cfg: cfg}
-	handler := h.sharingDispatcher(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handler := h.sharing().SharingDispatcher(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
 
@@ -416,7 +418,7 @@ func readOnlyReviewRoutes(hub *Hub) http.Handler {
 
 func reviewRoutesAs(hub *Hub, caller principal) http.Handler {
 	mux := http.NewServeMux()
-	hub.reviewOwnerRoutes(mux)
+	reviewshares.RegisterOwnerRoutes(mux, hub.reviewOwnerDeps())
 	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		ctx := context.WithValue(request.Context(), principalKey{}, caller)
 		mux.ServeHTTP(writer, request.WithContext(ctx))
@@ -538,7 +540,7 @@ func TestReviewSectionLabelsSeenAndPersistentEcho(t *testing.T) {
 	}
 	mgr.mu.Unlock()
 
-	reviewtest.CheckEcho(t, fixture, reviewSectionLabels, messages, func() (assistantwire.InboxRound, assistantwire.HTTPRequest) {
+	reviewtest.CheckEcho(t, fixture, reviewsections.Labels, messages, func() (assistantwire.InboxRound, assistantwire.HTTPRequest) {
 		mgr.mu.Lock()
 		defer mgr.mu.Unlock()
 		if len(mgr.rounds) != 1 {

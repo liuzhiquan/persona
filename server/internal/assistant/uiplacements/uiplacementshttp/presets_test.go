@@ -106,11 +106,33 @@ func TestPrivateRecommendationCarriesNoPresets(t *testing.T) {
 	}
 }
 
+func TestPresentationRecommendationCanonicalizesLegacyPresetSlots(t *testing.T) {
+	public := publicRecommendation()
+	public.Presets = []assistantwire.UIPlacementPreset{{
+		ID: CompactFocusPresetID,
+		Overrides: []assistantwire.UIPlacementBucket{{
+			Scope: "global", RegionID: actionsRegion,
+			Entries: []assistantwire.UIPlacementEntry{
+				{ID: "core/composer.permission-mode", Slot: "in-composer"},
+				{ID: modelID, Slot: "in-composer"},
+			},
+		}},
+	}}
+	presentation := presentationRecommendation(public, true)
+	entries := presentation.Presets[0].Overrides[0].Entries
+	if entries[0].Slot != "in-composer-left" || entries[1].Slot != "in-composer-right" {
+		t.Fatalf("legacy preset slots = %+v", entries)
+	}
+	if public.Presets[0].Overrides[0].Entries[0].Slot != "in-composer" {
+		t.Fatal("presentation normalization mutated the public preset")
+	}
+}
+
 // TestPresentationRecommendationKeepsPresets ensures the negotiated entry-presentation view preserves the owner catalog
 // and its digest still covers it.
 func TestPresentationRecommendationKeepsPresets(t *testing.T) {
 	public := publicRecommendation()
-	presentation := presentationRecommendation(public)
+	presentation := presentationRecommendation(public, true)
 	if len(presentation.Presets) != len(public.Presets) {
 		t.Fatalf("presentation presets = %d, want %d", len(presentation.Presets), len(public.Presets))
 	}

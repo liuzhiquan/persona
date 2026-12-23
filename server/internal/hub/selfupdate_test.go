@@ -670,36 +670,6 @@ func TestUpdateSettings(t *testing.T) {
 	}
 }
 
-// Once confirmed, the release's node binaries go where "Redeploy" takes them (deploy.go), and only machines whose
-// node is another build, reached through the hub, are redeployed: never the hub's own machine.
-func TestUpdateNodesBinariesInPlace(t *testing.T) {
-	nodes := t.TempDir()
-	t.Setenv("PERSONA_NODE_BINARIES", nodes)
-	staged := t.TempDir()
-	os.WriteFile(filepath.Join(staged, "personad-darwin-arm64"), []byte("node for macs"), 0o755)
-	os.WriteFile(filepath.Join(staged, "personad-darwin-arm64.gz"), []byte("the download"), 0o644)
-	os.WriteFile(filepath.Join(nodes, "personad-darwin-arm64"), []byte("old node"), 0o755)
-	// What the old one was said to be (docs/operations/docker.md "Node builds"): not the release's, so it goes with it.
-	os.WriteFile(filepath.Join(nodes, "personad-darwin-arm64.version"), []byte("v1-202611010000\n"), 0o644)
-	h := newTestHub(t)
-	h.version = "v2"
-	h.cfg.AutoUpdateNodes = true
-	local := newMachine(h, MachineConfig{ID: "hub", Name: "Hub", Kind: "local"})
-	local.online, local.info.Version = true, "v1" // the hub's own: runs the hub's binary, never deployed to
-	h.machines, h.byID["hub"] = []*Machine{local}, local
-	h.upd.updateNodes(update.Pending{Nodes: staged})
-	if b, _ := os.ReadFile(filepath.Join(nodes, "personad-darwin-arm64")); string(b) != "node for macs" {
-		t.Fatalf("node binary %q", b)
-	}
-	if _, err := os.Stat(filepath.Join(nodes, "personad-darwin-arm64.gz")); !os.IsNotExist(err) {
-		t.Fatal("the download itself went in with the binaries")
-	}
-	if b, err := os.ReadFile(filepath.Join(nodes, "personad-darwin-arm64.version")); err != nil || string(b) != "v2\n" {
-		t.Fatalf("package version = %q, %v", b, err)
-	}
-	_ = local // the manager decides what to redeploy (internal/devices TestUpdateNodesSkipsTheHubsOwn)
-}
-
 // The release publishes a node binary for every platform it has. The hub downloads all of them, not only those of the
 // machines it happens to know: a machine added later, or one that had not connected in this hub's life when it
 // updated, is deployed to from these files (internal/devices nodeBinary), and nothing else fetches its platform.

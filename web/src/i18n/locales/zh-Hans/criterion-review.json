@@ -3,7 +3,7 @@
   "acceptance_return_short": "打回",
   "acceptance_met": "已满足",
   "acceptance_missing": "不满足",
-  "acceptance_open": "缺证",
+  "acceptance_open": "待确认",
   "acceptance_unchecked": "未核对",
   "acceptance_agent": "Agent 自报",
   "acceptance_supervisor": "主管核过",

@@ -158,9 +158,24 @@ struct AgentMarkTests {
     @Test func theClientComesFromAgentSurface() {
         #expect(AgentKind(Self.session(#","agent":"claude","agent_surface":"cli""#)).surface == .cli)
         #expect(AgentKind(Self.session(#","agent":"codex","agent_surface":"desktop""#)).surface == .desktop)
-        // A client the app does not know, and an older node that says nothing: no badge.
+        // T3 Code, a client the app does not know, and an older node that says nothing: no CLI/desktop surface badge.
+        #expect(AgentKind(Self.session(#","agent":"codex","agent_surface":"t3code""#)).surface == nil)
         #expect(AgentKind(Self.session(#","agent":"codex","agent_surface":"sdk""#)).surface == nil)
         #expect(AgentKind(Self.session(#","agent":"codex""#)).surface == nil)
+    }
+
+    @Test func antigravityRuntimeUsesReadableAgentAndSourceLabels() {
+        let unlabeled = Self.session(#","agent":"agy","source_kind":"runtime","source_instance_id":"agy""#)
+        #expect(unlabeled.agentLabel == "Antigravity" && unlabeled.sourceLabel == "Antigravity")
+
+        let labeled = Self.session(#","agent":"agy","agent_label":"Antigravity CLI","source_kind":"runtime","source_instance_id":"agy""#)
+        #expect(labeled.agentLabel == "Antigravity CLI" && labeled.sourceLabel == "Antigravity CLI")
+
+        let desktop = Self.session(#","agent":"antigravity-desktop","agent_label":"Antigravity Desktop","source_kind":"runtime","source_instance_id":"antigravity-desktop""#)
+        #expect(desktop.agentLabel == "Antigravity Desktop" && desktop.sourceLabel == "Antigravity Desktop")
+
+        let desktopUnlabeled = Self.session(#","agent":"antigravity-desktop","source_kind":"runtime","source_instance_id":"antigravity-desktop""#)
+        #expect(desktopUnlabeled.agentLabel == "Antigravity Desktop" && desktopUnlabeled.sourceLabel == "Antigravity Desktop")
     }
 
     @Test func theMarkSaysTheClient() {

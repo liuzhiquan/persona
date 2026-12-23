@@ -157,7 +157,7 @@ type JournalFlow = journalFlow
 // LoadLocked reads the durable journal into the shared book. The book owns
 // persistence and entry rules; this keeps the scheduler gate that a waiting entry
 // makes startup recovery active. The caller holds f.Mu.
-func (f *JournalFlow) LoadLocked(p JournalPort, ctx context.Context) bool {
+func (f *JournalFlow) LoadLocked(p platform.Base, ctx context.Context) bool {
 	if f.Journal.Loaded() {
 		return true
 	}
@@ -172,12 +172,12 @@ func (f *JournalFlow) LoadLocked(p JournalPort, ctx context.Context) bool {
 }
 
 // SaveLocked persists the journal. The caller holds f.Mu.
-func (f *JournalFlow) SaveLocked(p JournalPort, ctx context.Context) error {
+func (f *JournalFlow) SaveLocked(p platform.Base, ctx context.Context) error {
 	return f.Journal.Save(ctx, p.Store())
 }
 
 // Find returns the first entry matching matches, loading the journal first.
-func (f *JournalFlow) Find(p JournalPort, ctx context.Context, matches func(JournalEntry) bool) (JournalEntry, bool, error) {
+func (f *JournalFlow) Find(p platform.Base, ctx context.Context, matches func(JournalEntry) bool) (JournalEntry, bool, error) {
 	f.Mu.Lock()
 	defer f.Mu.Unlock()
 	if !f.LoadLocked(p, ctx) {
@@ -185,6 +185,16 @@ func (f *JournalFlow) Find(p JournalPort, ctx context.Context, matches func(Jour
 	}
 	entry, found := f.Journal.Find(matches)
 	return entry, found, nil
+}
+
+// Record returns ix's own journal occurrence.
+func (f *JournalFlow) Record(p platform.Base, ctx context.Context, ix proto.Interaction) (JournalEntry, bool, error) {
+	return f.Find(p, ctx, func(a JournalEntry) bool { return a.Matches(ix) })
+}
+
+// Started records a card that has no explicit waiting-until deadline.
+func (f *JournalFlow) Started(p JournalPort, ctx context.Context, ix proto.Interaction) error {
+	return f.Start(p, ctx, ix, time.Time{})
 }
 
 // GrantRecord finds the record for a continuation grant occurrence.
@@ -276,7 +286,7 @@ func (f *JournalFlow) RetireResult(p JournalPort, ctx context.Context, a Journal
 }
 
 // Current reloads entry's current durable form.
-func (f *JournalFlow) Current(p JournalPort, ctx context.Context, entry JournalEntry) (JournalEntry, bool, error) {
+func (f *JournalFlow) Current(p platform.Base, ctx context.Context, entry JournalEntry) (JournalEntry, bool, error) {
 	f.Mu.Lock()
 	defer f.Mu.Unlock()
 	if !f.LoadLocked(p, ctx) {
@@ -287,7 +297,7 @@ func (f *JournalFlow) Current(p JournalPort, ctx context.Context, entry JournalE
 }
 
 // Finalized marks an occurrence durably terminal.
-func (f *JournalFlow) Finalized(p JournalPort, ctx context.Context, entry JournalEntry) error {
+func (f *JournalFlow) Finalized(p platform.Base, ctx context.Context, entry JournalEntry) error {
 	f.Mu.Lock()
 	defer f.Mu.Unlock()
 	if !f.LoadLocked(p, ctx) {
@@ -297,7 +307,7 @@ func (f *JournalFlow) Finalized(p JournalPort, ctx context.Context, entry Journa
 }
 
 // AdoptRecoveredTerminal reconciles a stale delivery entry with a terminal sibling.
-func (f *JournalFlow) AdoptRecoveredTerminal(p JournalPort, ctx context.Context, entry JournalEntry, ix proto.Interaction, status string, resolution *proto.Resolution) (JournalEntry, error) {
+func (f *JournalFlow) AdoptRecoveredTerminal(p platform.Base, ctx context.Context, entry JournalEntry, ix proto.Interaction, status string, resolution *proto.Resolution) (JournalEntry, error) {
 	f.Mu.Lock()
 	defer f.Mu.Unlock()
 	if !f.LoadLocked(p, ctx) {

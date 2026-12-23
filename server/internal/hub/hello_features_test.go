@@ -96,6 +96,7 @@ func TestOptionalPlacementCapabilitiesFollowPublicOwner(t *testing.T) {
 	for _, tc := range []struct{ feature, query string }{
 		{assistantwire.CapabilityUIPlacementsEntryPresentationV1, "?view=" + assistantwire.CapabilityUIPlacementsEntryPresentationV1},
 		{assistantwire.CapabilityUIPlacementsTimelineV1, "?timeline=1"},
+		{assistantwire.CapabilityUIPlacementsComposerSlotsV1, "?view=" + assistantwire.CapabilityUIPlacementsEntryPresentationV1 + "&composer_slots=1"},
 	} {
 		hub := newTestHub(t)
 		hub.cfg.UIPlacementsOwner = "layouts"
@@ -116,6 +117,18 @@ func TestOptionalPlacementCapabilitiesFollowPublicOwner(t *testing.T) {
 		}
 		code, body := call(t, hub.routes(), http.MethodGet, assistantwire.UIPlacementsPath+"?timeline=0", hub.cfg.Token, "")
 		requireThat(t, code == http.StatusBadRequest && body["code"] == string(assistantwire.UIPlacementRejectCodeInvalidOperation), "malformed timeline query reached capability gating: %d %v", code, body)
+		code, body = call(t, hub.routes(), http.MethodGet, assistantwire.UIPlacementsPath+"?composer_slots=0", hub.cfg.Token, "")
+		requireThat(t, code == http.StatusBadRequest && body["code"] == string(assistantwire.UIPlacementRejectCodeInvalidOperation), "malformed composer_slots query reached capability gating: %d %v", code, body)
+	}
+}
+
+func TestComposerSlotsRequireEntryPresentationViewAtHub(t *testing.T) {
+	hub := newTestHub(t)
+	connectAssistant(t, hub, &platformtest.MemStore{})
+	requireThat(t, slices.Contains(hub.hello().Features, assistantwire.CapabilityUIPlacementsComposerSlotsV1), "connected placement owner did not offer composer slots")
+	for _, query := range []string{"?composer_slots=1", "?composer_slots=0"} {
+		code, body := call(t, hub.routes(), http.MethodGet, assistantwire.UIPlacementsPath+query, hub.cfg.Token, "")
+		requireThat(t, code == http.StatusBadRequest && body["code"] == string(assistantwire.UIPlacementRejectCodeInvalidOperation), "%s was not rejected: %d %v", query, code, body)
 	}
 }
 
@@ -123,6 +136,7 @@ func TestOptionalPlacementManagerRelay(t *testing.T) {
 	for _, tc := range []struct{ feature, query, member string }{
 		{assistantwire.CapabilityUIPlacementsEntryPresentationV1, "?view=" + assistantwire.CapabilityUIPlacementsEntryPresentationV1, "entry_choices"},
 		{assistantwire.CapabilityUIPlacementsTimelineV1, "?timeline=1", "timeline"},
+		{assistantwire.CapabilityUIPlacementsComposerSlotsV1, "?view=" + assistantwire.CapabilityUIPlacementsEntryPresentationV1 + "&composer_slots=1", "entry_choices"},
 	} {
 		hub := newTestHub(t)
 		connectAssistant(t, hub, &platformtest.MemStore{})

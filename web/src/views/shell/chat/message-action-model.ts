@@ -42,6 +42,7 @@ const footerIDs = {
   "scroll-to-top": "core/message.scroll-to-top",
   context: "core/message.use-as-context",
   delete: "core/message.delete",
+  "add-to-outline": "core/message.add-to-outline",
 } as const satisfies Record<string, MessageFooterEntryID>;
 
 // Picking preserves its fixed order. Copy and Cancel remain available throughout a selection.

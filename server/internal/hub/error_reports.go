@@ -129,18 +129,18 @@ func recoverPanics(h *Hub, next http.Handler) http.Handler {
 				http.Error(w, "Internal Server Error\n", http.StatusInternalServerError)
 				return
 			}
-			if strings.HasPrefix(r.URL.Path, "/share/") || strings.HasPrefix(r.URL.Path, publicSharePrefix) || strings.Contains(r.URL.Path, "/agent-shares") {
+			if strings.HasPrefix(r.URL.Path, "/share/") || strings.HasPrefix(r.URL.Path, publicshare.AgentSharePrefix) || strings.Contains(r.URL.Path, "/agent-shares") {
 				// A panic value or captured stack can contain a bearer or prepared
 				// content. Sharing never sends either to logs or error telemetry.
 				publicshare.ShareHeaders(w)
 				h.logf("sharing handler failed on %s", routeOf(r))
-				h.shareTransportError(w, r, http.StatusInternalServerError, "internal")
+				h.sharing().ShareTransportError(w, r, http.StatusInternalServerError, "internal")
 				return
 			}
 			if publicshare.IsPath(r.URL.Path) || strings.Contains(r.URL.Path, "/review-shares") {
-				reviewHeaders(w)
+				publicshare.Headers(w)
 				h.logf("review handler failed on %s", routeOf(r))
-				reviewJSONError(w, http.StatusInternalServerError, "internal", "Internal error")
+				publicshare.Error(w, http.StatusInternalServerError, "internal", "Internal error")
 				return
 			}
 			stack := debug.Stack()
@@ -177,7 +177,7 @@ func isArtifactPublicPath(p string) bool {
 // routeOf says which route r is without its ids: the mux's pattern when it has one, else the path's first three
 // segments (/api/v1/sessions).
 func routeOf(r *http.Request) string {
-	if strings.HasPrefix(r.URL.Path, "/share/") || strings.HasPrefix(r.URL.Path, publicSharePrefix) || publicshare.IsPath(r.URL.Path) || isArtifactPublicPath(r.URL.Path) {
+	if strings.HasPrefix(r.URL.Path, "/share/") || strings.HasPrefix(r.URL.Path, publicshare.AgentSharePrefix) || publicshare.IsPath(r.URL.Path) || isArtifactPublicPath(r.URL.Path) {
 		return loggedPath(r.URL.Path)
 	}
 	if r.Pattern != "" {

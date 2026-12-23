@@ -36,5 +36,6 @@
   "error_failed": "修改回答失败：{error}",
   "supervisor_held": "督办者处理中",
   "supervisor_held_hint": "此请求由任务督办者决定，需要你处理时会转交给你。",
+  "supervisor_held_permission": "Agent 请求使用 {tool}",
   "supervisor_held_refused": "此请求正由任务督办者处理，需要你处理时会转交给你。"
 }

@@ -4,6 +4,7 @@ package assistant
 
 import (
 	"context"
+	"github.com/nwverse/persona/server/internal/assistant/relayfold"
 	"testing"
 	"time"
 
@@ -11,13 +12,13 @@ import (
 )
 
 // handoverNow is hand-over id as s keeps it (the zero hand-over when none).
-func handoverNow(s *Service, id string) handover {
+func handoverNow(s *Service, id string) relayfold.Handover {
 	for _, e := range handoverList(s) {
 		if e.ID == id {
 			return e
 		}
 	}
-	return handover{}
+	return relayfold.Handover{}
 }
 
 // queuedUnwritten puts msg in conversation to's queue as queueRelay does under the relay lock, before it writes the
@@ -46,21 +47,21 @@ func TestADeliveredHandoverIsAnsweredBeforeOneInDoubt(t *testing.T) {
 	d.send(t, d.mainID, d.leaderID, `"text":"and the import","quote":"m-owner-2"`)
 	d.setStatus("", "")
 	list := handoverList(d.s)
-	if len(list) != 2 || list[0].State != handoverQueued || list[1].State != handoverQueued {
+	if len(list) != 2 || list[0].State != relayfold.HandoverQueued || list[1].State != relayfold.HandoverQueued {
 		t.Fatalf("hand-overs %+v", list)
 	}
 	inDoubt, newer := list[0].ID, list[1].ID
 	drainRelayTest(t, d.s, d.idle(d.leaderID)) // the look misses: still in doubt
 	refuseSendsTo(d.f, d.leaderID, nil)
 	drainRelayTest(t, d.s, d.idle(d.leaderID)) // the newer one goes in meanwhile
-	if s := handoverState(d.s, newer); s != handoverDelivered {
+	if s := handoverState(d.s, newer); s != relayfold.HandoverDelivered {
 		t.Fatalf("the newer hand-over: %s", s)
 	}
 	d.send(t, d.leaderID, d.mainID, `"text":"the import is fixed"`)
-	if s := handoverState(d.s, newer); s != handoverAnswered {
+	if s := handoverState(d.s, newer); s != relayfold.HandoverAnswered {
 		t.Fatalf("the delivered hand-over after the answer: %s", s)
 	}
-	if e := handoverNow(d.s, inDoubt); e.State != handoverQueued || !e.AnswerAt.IsZero() {
+	if e := handoverNow(d.s, inDoubt); e.State != relayfold.HandoverQueued || !e.AnswerAt.IsZero() {
 		t.Fatalf("the hand-over in doubt took the answer: %+v", e)
 	}
 }
@@ -89,20 +90,20 @@ func TestAResendVoidsAnAnswerNamedBefore(t *testing.T) {
 		}
 		drainRelayTest(t, d.s, d.idle(d.leaderID))
 	}
-	if got := handoverNow(d.s, e.ID); got.State != handoverDelivered || got.ResentAt.IsZero() {
+	if got := handoverNow(d.s, e.ID); got.State != relayfold.HandoverDelivered || got.ResentAt.IsZero() {
 		t.Fatalf("sent again: %+v", got)
 	}
 	d.setStatus("", "")
 	drainRelayTest(t, d.s, d.idle(d.mainID))
-	if s := handoverState(d.s, e.ID); s != handoverDelivered {
+	if s := handoverState(d.s, e.ID); s != relayfold.HandoverDelivered {
 		t.Fatalf("a queued answer named before the send again: %s", s)
 	}
-	d.s.handoverWentIn(d.mainID, relayMsg{From: d.leaderID, Tool: "conversation_send", Text: "on it", At: named, Answers: e.ID})
-	if s := handoverState(d.s, e.ID); s != handoverDelivered {
+	d.s.handoverWentInRoot(d.mainID, relayMsg{From: d.leaderID, Tool: "conversation_send", Text: "on it", At: named, Answers: e.ID})
+	if s := handoverState(d.s, e.ID); s != relayfold.HandoverDelivered {
 		t.Fatalf("an answer on its way, named before the send again: %s", s)
 	}
 	d.send(t, d.leaderID, d.mainID, `"text":"on it, now that I have it"`)
-	if s := handoverState(d.s, e.ID); s != handoverAnswered {
+	if s := handoverState(d.s, e.ID); s != relayfold.HandoverAnswered {
 		t.Fatalf("an answer named after the send again: %s", s)
 	}
 }
@@ -114,12 +115,12 @@ func TestAMovedHandoverDropsItsAnswer(t *testing.T) {
 	d := newDispatchPolicyHarness(t)
 	stopHolds(t, d.s)
 	quote := &relayRequest{BriefRequest: BriefRequest{Conversation: d.mainID, MessageID: "m-owner", Text: quotedWords}}
-	id, done := d.s.handoverFor(ctx, d.leaderID, d.bgID, "Background", quote)
+	id, done := d.s.handoverFor(context.Background(), d.leaderID, d.bgID, "Background", quote)
 	d.s.queueRelay(d.bgID, relayMsg{From: d.leaderID, FromTitle: "Export lead", Tool: "conversation_send", Text: "check this",
 		At: time.Now().UTC(), Handover: id, Quote: quote})
 	done()
-	d.s.handoverWentIn(d.leaderID, relayMsg{From: d.bgID, Tool: "conversation_send", Text: "looked", At: time.Now().UTC(), Answers: id})
-	if e := handoverNow(d.s, id); e.State != handoverQueued || e.AnswerAt.IsZero() {
+	d.s.handoverWentInRoot(d.leaderID, relayMsg{From: d.bgID, Tool: "conversation_send", Text: "looked", At: time.Now().UTC(), Answers: id})
+	if e := handoverNow(d.s, id); e.State != relayfold.HandoverQueued || e.AnswerAt.IsZero() {
 		t.Fatalf("an answer while in doubt: %+v", e)
 	}
 	d.s.backgroundLost(ctx, d.bgID, d.mainID, d.s.webBase(ctx))
@@ -127,7 +128,7 @@ func TestAMovedHandoverDropsItsAnswer(t *testing.T) {
 		t.Fatalf("moved: %+v", e)
 	}
 	drainRelayTest(t, d.s, d.idle(d.mainID))
-	if s := handoverState(d.s, id); s != handoverDelivered {
+	if s := handoverState(d.s, id); s != relayfold.HandoverDelivered {
 		t.Fatalf("in the new receiver: %s", s)
 	}
 }
@@ -146,7 +147,7 @@ func TestAHandoverQueuedWhileItsQueueMoves(t *testing.T) {
 			d := newDispatchPolicyHarness(t)
 			stopHolds(t, d.s)
 			quote := &relayRequest{BriefRequest: BriefRequest{Conversation: d.mainID, MessageID: "m-owner", Text: quotedWords}}
-			id, done := d.s.handoverFor(ctx, d.leaderID, d.bgID, "Background", quote)
+			id, done := d.s.handoverFor(context.Background(), d.leaderID, d.bgID, "Background", quote)
 			t.Cleanup(done)
 			queuedUnwritten(d.s, d.bgID, relayMsg{From: d.leaderID, FromTitle: "Export lead", Tool: "conversation_send",
 				Text: "check this", At: time.Now().UTC(), Handover: id, Quote: quote})
@@ -159,17 +160,17 @@ func TestAHandoverQueuedWhileItsQueueMoves(t *testing.T) {
 			}
 			d.s.backgroundLost(ctx, d.bgID, to, d.s.webBase(ctx))
 			e := onlyHandover(t, d.s)
-			if moves && (e.State != handoverQueued || e.To != d.mainID || e.ToTitle != conversationName(d.idle(d.mainID), d.mainID)) ||
-				!moves && (e.State != handoverNotDelivered || e.Code != handoverGone) {
+			if moves && (e.State != relayfold.HandoverQueued || e.To != d.mainID || e.ToTitle != conversationName(d.idle(d.mainID), d.mainID)) ||
+				!moves && (e.State != relayfold.HandoverNotDelivered || e.Code != relayfold.HandoverGone) {
 				t.Fatalf("%s: %+v", name, e)
 			}
-			if d.s.handoverSet(id, handoverQueued, "", nil) { // queueRelay's own write, late
+			if d.s.handovers.Set(id, relayfold.HandoverQueued, "", nil) { // queueRelay's own write, late
 				t.Fatalf("the late queued changed it: %+v", onlyHandover(t, d.s))
 			}
 			if moves {
 				d.setStatus(to, proto.StatusIdle)
 				drainRelayTest(t, d.s, d.idle(to))
-				if state, sent := handoverState(d.s, id), d.f.sentTo(to); state != handoverDelivered || sent != 1 {
+				if state, sent := handoverState(d.s, id), d.f.sentTo(to); state != relayfold.HandoverDelivered || sent != 1 {
 					t.Fatalf("the moved hand-over after the late queue write: %s, %d sent", state, sent)
 				}
 			}
@@ -197,7 +198,7 @@ func TestAVoidAnswerDoesNotHoldItsHandover(t *testing.T) {
 		}
 		drainRelayTest(t, d.s, d.idle(d.leaderID))
 	}
-	if got := handoverNow(d.s, e.ID); got.State != handoverDelivered || got.ResentAt.IsZero() {
+	if got := handoverNow(d.s, e.ID); got.State != relayfold.HandoverDelivered || got.ResentAt.IsZero() {
 		t.Fatalf("sent again: %+v", got)
 	}
 	d.send(t, d.leaderID, d.mainID, `"text":"read it now: the export fix lands today"`) // R2, while R1 still waits
@@ -207,11 +208,11 @@ func TestAVoidAnswerDoesNotHoldItsHandover(t *testing.T) {
 	}
 	d.setStatus("", "")
 	drainRelayTest(t, d.s, d.idle(d.mainID)) // R1 goes in: void
-	if s := handoverState(d.s, e.ID); s != handoverDelivered {
+	if s := handoverState(d.s, e.ID); s != relayfold.HandoverDelivered {
 		t.Fatalf("after the void answer went in: %s", s)
 	}
 	drainRelayTest(t, d.s, d.idle(d.mainID)) // R2 goes in
-	if s := handoverState(d.s, e.ID); s != handoverAnswered {
+	if s := handoverState(d.s, e.ID); s != relayfold.HandoverAnswered {
 		t.Fatalf("after the later answer went in: %s", s)
 	}
 }
@@ -226,12 +227,12 @@ func TestAnAnswerToAHandoverNeverTriedAnswersNothing(t *testing.T) {
 	d.send(t, d.mainID, d.leaderID, `"text":"take this one: the export fix","quote":"latest"`)
 	e := onlyHandover(t, d.s)
 	d.send(t, d.leaderID, d.mainID, `"text":"about something else"`)
-	if got := handoverNow(d.s, e.ID); got.State != handoverQueued || !got.AnswerAt.IsZero() {
+	if got := handoverNow(d.s, e.ID); got.State != relayfold.HandoverQueued || !got.AnswerAt.IsZero() {
 		t.Fatalf("a hand-over never tried took an answer: %+v", got)
 	}
 	d.setStatus("", "")
 	drainRelayTest(t, d.s, d.idle(d.leaderID))
-	if s := handoverState(d.s, e.ID); s != handoverDelivered {
+	if s := handoverState(d.s, e.ID); s != relayfold.HandoverDelivered {
 		t.Fatalf("gone in: %s", s)
 	}
 }

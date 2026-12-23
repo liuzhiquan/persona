@@ -668,6 +668,15 @@
   max-width: 1680px;
 }
 
+.sv2-wide-wrap[data-interface-layout-wrap="true"] {
+  padding-top: 16px;
+  padding-bottom: 20px;
+}
+
+.sv2-wide-wrap[data-interface-layout-wrap="true"] .sv2-page-header {
+  padding-bottom: 10px;
+}
+
 @media (width >= 40rem) {
   .sv2-wide-wrap {
     padding-inline: 32px;

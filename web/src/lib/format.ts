@@ -2,7 +2,7 @@ import { parseAgentPhase, type AgentPhase, type AgentView } from "./agent-view-w
 import { inferAgentView } from "./legacy-agent-view";
 import type { AgentState, StatusMarkState, Interaction, Session, SessionCapabilities } from "./types";
 import { formatDate, formatRelative, t } from "../i18n";
-import { agentId, normalizeTraeCliName, sessionAgent, sessionAgentName } from "./agent-kind";
+import { agentId, markId, normalizeTraeCliName, sessionAgent, sessionAgentName } from "./agent-kind";
 import { lookupActiveDescriptor } from "./driver-store";
 import { usageLimitLabel } from "./usage-limit";
 import { workLine } from "./work";
@@ -107,8 +107,11 @@ export function sourceSubtitle(s?: Session): string {
     : s.source_kind === "claude_desktop" ? t("lib-format.source_claude_desktop")
     : s.source_kind === "claude_cli" ? t("lib-format.source_claude_terminal")
     // an agent runtime's session (docs/integrations/runtimes.md): its own name, else its agent's ("Claude Code", a Paseo
-    // provider's), never a raw id (#8142)
-    : s.source_kind === "runtime" ? normalizeTraeCliName(s.agent_label) || sessionAgentName(s)
+    // provider's, Antigravity), never a raw id (#8142)
+    : s.source_kind === "runtime"
+      ? normalizeTraeCliName(s.agent_label)
+        || (s.agent?.trim().toLowerCase() === "antigravity-desktop" ? "Antigravity Desktop"
+          : markId(s.agent) === "agy" ? t("agent-mark.agy") : sessionAgentName(s))
     : s.source_kind;
   const detail = s.source_kind !== "identity_conflict" && s.agent_name ? ` · ${normalizeTraeCliName(s.agent_name)}` : "";
   if (sessionCan(s, "send")) return label + detail;

@@ -47,12 +47,18 @@ func Program() ext.Program {
 		Init:     gateway.init,
 		Drain:    gateway.drainRPC,
 		Namespaces: map[string]ext.Handler{
-			"kb": func(ctx context.Context, method string, _ json.RawMessage) (any, error) {
+			"kb": func(ctx context.Context, method string, params json.RawMessage) (any, error) {
 				if method != "changed" {
 					return nil, ext.UnknownMethod(method)
 				}
 				if app := gateway.app.Load(); app != nil {
 					app.background.wakeUp()
+					var ev wire.KBChangedEvent
+					if json.Unmarshal(params, &ev) == nil && ev.Kind == "recordings" && ev.ID != "" {
+						checkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), hostEventWait)
+						app.checkPhoneStopped(checkCtx, ev.ID)
+						cancel()
+					}
 				}
 				return struct{}{}, nil
 			},

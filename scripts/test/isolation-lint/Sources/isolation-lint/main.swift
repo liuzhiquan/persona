@@ -98,16 +98,22 @@ func main() throws -> Int32 {
         project.addPackage(manifest: text, directory: (manifest as NSString).deletingLastPathComponent)
     }
 
-    // Read in parallel: opening a thousand files one after another is most of a release run.
+    // Read in parallel on Darwin; keep Linux Swift 6 strict-concurrency build clean with sequential read.
     var sources = [String?](repeating: nil, count: swift.count)
-    let lock = NSLock()
     let paths = swift
+    #if os(Linux)
+    for i in paths.indices {
+        sources[i] = try? String(contentsOf: rootURL.appendingPathComponent(paths[i]), encoding: .utf8)
+    }
+    #else
+    let lock = NSLock()
     DispatchQueue.concurrentPerform(iterations: paths.count) { i in
         let text = try? String(contentsOf: rootURL.appendingPathComponent(paths[i]), encoding: .utf8)
         lock.lock()
         sources[i] = text
         lock.unlock()
     }
+    #endif
     var inputs: [Lint.Input] = []
     for (path, source) in zip(swift, sources) {
         // A file that cannot be read cannot be cleared: stop instead of leaving it out.

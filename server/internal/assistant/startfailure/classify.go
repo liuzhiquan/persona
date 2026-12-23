@@ -194,6 +194,7 @@ func codedFact(code, where, problem string) Fact {
 		"runtime_session", "native_archive_failed", "native_archive_busy", "native_archive_live", proto.CodeResumeUnknown,
 		"identity_conflict", "ultracode_unsupported", "readonly_unsupported", proto.CodeDirectoryUntypable, proto.CodeDirectoryUnavailable,
 		proto.CodeCodexInvalidConfigModel, proto.CodeNodeOutdated, proto.CodeLauncherKindMissing, proto.CodeLauncherIncompatible, proto.CodeModelNotOffered,
+		"visitor_ownership_unavailable", "visitor_unsupported", "visitor_session_mismatch",
 		proto.CodeWorkspaceStartInFlight, proto.CodeWorkspaceSessionActive:
 		f.kind = KindRequestRejected()
 	default:

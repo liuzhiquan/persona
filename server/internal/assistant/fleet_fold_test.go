@@ -105,28 +105,9 @@ func TestPublishedListFoldsChildren(t *testing.T) {
 	waitFolded(proto.SessionChildren{Total: 1})
 }
 
-// A review's reviewer is no row the apps are shown (publishList leaves it out): it is no parent, and it is not counted in
-// a parent's children or the state the parent shows.
+// A review's reviewer is no row the apps are shown (publishList leaves it out): the manager reads its reviewers off the
+// to-dos, for the machine it folds only, and folds them as hidden rows (fleetinventory's TestFoldSessionsLeavesHiddenOut).
 func TestFoldLeavesReviewersOut(t *testing.T) {
-	list := []proto.Session{
-		foldRow("lead", proto.StateIdle, nil),
-		foldRow("kid", proto.StateWorking, func(s *proto.Session) { s.IsSubagent, s.ParentSessionID = true, "lead" }),
-		foldRow("reviewer", proto.StateNeedsYou, func(s *proto.Session) { s.IsSubagent, s.ParentSessionID = true, "lead" }),
-		foldRow("under-reviewer", proto.StateWorking, func(s *proto.Session) { s.IsSubagent, s.ParentSessionID = true, "reviewer" }),
-	}
-	f := fleetinventory.FoldSessions(list, map[string]bool{"reviewer": true})
-	f.Apply(list)
-	if got := rowNamed(list, "lead").Children(); got != (proto.SessionChildren{Total: 1, Working: 1}) {
-		t.Fatalf("rollup %+v", got)
-	}
-	if lead := rowNamed(list, "lead"); lead.FoldedState() != proto.StateWorking {
-		t.Fatalf("the parent shows %s", lead.FoldedState())
-	}
-	if r, u := rowNamed(list, "reviewer"), rowNamed(list, "under-reviewer"); r.Hierarchy != nil || u.FoldedUnder() != "" {
-		t.Fatalf("reviewer %+v, its child under %q", r.Hierarchy, u.FoldedUnder())
-	}
-
-	// The manager reads its reviewers off the to-dos, for the machine it folds only.
 	s := withKnowledge(&Service{})
 	s.todos.todos = map[string]*Todo{"todo_r": {ID: "todo_r", Title: "x",
 		Agents: []TodoAgent{{MachineID: "m1", SessionID: "reviewer", Source: sourceReview}}}}

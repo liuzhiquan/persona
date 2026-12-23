@@ -12,6 +12,8 @@ const written: Uint8Array[] = [];
 let onDataCb: ((data: string) => void) | null = null;
 
 vi.mock("../../lib/store", () => ({
+  onAppSocket: () => () => {},
+  onUIPlacementMessage: () => () => {},
   onHubEvent: (type: string, fn: HubHandler) => {
     let set = listeners.get(type);
     if (!set) {

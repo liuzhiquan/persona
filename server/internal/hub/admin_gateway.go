@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"net/netip"
+	"slices"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/hub/httpauth"
@@ -16,23 +17,14 @@ import (
 
 func (h *Hub) adminGateway(ip netip.Addr) bool {
 	if h.admin.gateways != nil {
-		return slicesContainsAddr(h.admin.gateways(), ip.Unmap().WithZone(""))
+		return slices.Contains(h.admin.gateways(), ip.Unmap().WithZone(""))
 	}
 	return httpauth.ContainerGateway(ip, nil)
 }
 
-func slicesContainsAddr(list []netip.Addr, ip netip.Addr) bool {
-	for _, a := range list {
-		if a == ip {
-			return true
-		}
-	}
-	return false
-}
-
-// Network page + public/access edits moved to hub/httpauth/admin_handlers_network.go. The root keeps the exact route
-// literals, the generic slice/CIDR helpers other root files use, and the machine-network diagnostic wrapper (which
-// stays Hub-coupled through withMachine/callNode).
+// The network page, its route registration and the access/public edits live in
+// hub/httpauth/admin_handlers_network.go. The root keeps the generic slice/CIDR helpers other root files use, and
+// the machine-network diagnostic wrapper (which stays Hub-coupled through withMachine/callNode).
 
 func nonNilSlice[T any](s []T) []T { return httpauth.NonNilSlice(s) }
 
@@ -42,13 +34,6 @@ type networkField = httpauth.NetworkField
 
 func editNetworkSection(o *jsonObject, section string, fields []networkField) error {
 	return httpauth.EditNetworkSection(o, section, fields)
-}
-
-func (h *Hub) adminNetworkRoutes(mux *http.ServeMux) {
-	a := h.adminCore()
-	mux.HandleFunc("GET /api/v1/admin/network", a.HandleNetwork)
-	mux.HandleFunc("PUT /api/v1/admin/network/access", a.HandleNetworkAccess)
-	mux.HandleFunc("PUT /api/v1/admin/network/public", a.HandleNetworkPublic)
 }
 
 const machineNetworkTimeout = 15 * time.Second

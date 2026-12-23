@@ -1,9 +1,11 @@
 package sessionport
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"path/filepath"
@@ -320,4 +322,59 @@ func writeSessionTestJSON(w http.ResponseWriter, status int, value any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(value)
+}
+
+func TestClientPolicySnapshot(t *testing.T) {
+	const token = "run-token"
+	var body map[string]any
+	srv := newSessionProtocolServer(t, token, func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+token {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		if r.URL.Path != pathPolicySnapshot {
+			writeSessionTestJSON(w, http.StatusNotFound, map[string]string{"error": "not_found"})
+			return
+		}
+		raw, _ := io.ReadAll(r.Body)
+		// Mirror the host's bare meetingbook.DomainRef decode: unknown fields
+		// (including a domain_ref wrapper) are rejected as invalid_request.
+		var domain struct {
+			RecordingID string `json:"recording_id"`
+		}
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&domain); err != nil {
+			writeSessionTestJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_request"})
+			return
+		}
+		_ = json.Unmarshal(raw, &body)
+		writeSessionTestJSON(w, http.StatusOK, map[string]any{
+			"main":                 map[string]string{"machine_id": "m1", "session_id": "s1"},
+			"guard":                map[string]any{"quiet_seconds": 60, "limit_seconds": 3600, "auto_end": true},
+			"debug_speaker_import": true,
+			"room_read_policy":     false,
+			"glossary":             []string{"Persona"},
+			"day_staging":          map[string]any{"upload_enabled": true, "window_seconds": 129600},
+		})
+	})
+	client, err := NewClient(srv.path, token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap, err := client.PolicySnapshot(context.Background(), "rec-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snap.Main == nil || snap.Main.MachineID != "m1" || snap.Main.SessionID != "s1" ||
+		!snap.DebugSpeakerImport || snap.Guard.QuietSeconds != 60 || !snap.DayStaging.UploadEnabled ||
+		len(snap.Glossary) != 1 || snap.Glossary[0] != "Persona" {
+		t.Fatalf("snapshot = %+v", snap)
+	}
+	if body["recording_id"] != "rec-1" {
+		t.Fatalf("request body = %v, want bare top-level recording_id", body)
+	}
+	if _, wrapped := body["domain_ref"]; wrapped {
+		t.Fatalf("request body must not wrap DomainRef: %v", body)
+	}
 }

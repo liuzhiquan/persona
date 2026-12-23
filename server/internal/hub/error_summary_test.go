@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/extwire"
+	"github.com/nwverse/persona/server/internal/hub/publicshare"
 )
 
 func TestHubErrorSummary(t *testing.T) {
@@ -139,7 +140,7 @@ func TestHubErrorSummaryRouteRedaction(t *testing.T) {
 		{"GET", "/i/<code>/docker", "GET /i/{code}/docker"},
 		{"GET", "/i/<code>/fixture-private-tail", "GET /i/{code}"},
 		{"GET", "/share/fixture-capability", "GET /share/{capability}"},
-		{"GET", publicSharePrefix + "<capability>/fixture-private-tail", "GET " + publicSharePrefix + "{capability}"},
+		{"GET", publicshare.AgentSharePrefix + "<capability>/fixture-private-tail", "GET " + publicshare.AgentSharePrefix + "{capability}"},
 	} {
 		if got := h.errorRoute(tc.method, tc.path); got != tc.want {
 			t.Errorf("%s %s: got %q, want %q", tc.method, tc.path, got, tc.want)

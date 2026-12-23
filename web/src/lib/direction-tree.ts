@@ -8,7 +8,8 @@
 // (404) answers null, and the screens keep what they showed before (no counts, no grouping by direction).
 import { useEffect, useSyncExternalStore } from "react";
 import { t } from "../i18n";
-import { api, ApiError } from "./api";
+import { api, ApiError, isAbort } from "./api";
+import { ListBackoff } from "./read-backoff";
 import { readSidebarConversationTreeEnabled, subscribeSidebarConversationTree } from "./sidebar-conversation-tree";
 import { serverWaitReason, stateName, waitName, type WaitReason } from "./state-labels";
 import type { TodoWaitKind } from "./todo-wait-wire";
@@ -324,6 +325,30 @@ let generation = 0;
 let readSeq = 0;
 let appliedSeq = 0;
 const activeAborts = new Set<AbortController>();
+const treeBackoff = new ListBackoff();
+let backoffTimer: ReturnType<typeof setTimeout> | undefined;
+let backoffPromise: Promise<DirectionTree | null> | null = null;
+let backoffResolve: ((value: DirectionTree | null) => void) | null = null;
+let queuedForce = false;
+
+function currentTreePath(): string {
+  return readSidebarConversationTreeEnabled() ? CONVERSATION_TREE_PATH : DIRECTION_TREE_PATH;
+}
+
+function takeBackoffResolve(): ((value: DirectionTree | null) => void) | null {
+  if (backoffTimer !== undefined) {
+    clearTimeout(backoffTimer);
+    backoffTimer = undefined;
+  }
+  const resolve = backoffResolve;
+  backoffResolve = null;
+  backoffPromise = null;
+  return resolve;
+}
+
+function clearBackoffTimer() {
+  takeBackoffResolve()?.(null);
+}
 
 function set(next: Snapshot) {
   if (next === tree) return;
@@ -348,6 +373,7 @@ function read(fresh = false): Promise<DirectionTree | null> {
       if (!Array.isArray((res as { directions?: unknown } | null)?.directions)) throw new NoTree();
       const next = normalizeTree(res);
       if (n !== generation) return null;
+      treeBackoff.recordSuccess(path);
       // a newer read already answered: this one is stale, and its caller gets the tree that read gave
       if (seq < appliedSeq) return tree ?? null;
       appliedSeq = seq;
@@ -359,6 +385,7 @@ function read(fresh = false): Promise<DirectionTree | null> {
     // an older hub: no tree, and the screens stay as they were. Any other failure keeps the last tree; with none yet
     // it counts as no tree too, so no screen waits on a read that failed (the next hello or push asks again)
     .catch((e: unknown) => {
+      if (n === generation && !isAbort(e)) treeBackoff.recordFailure(path, e);
       if (n === generation && seq > appliedSeq && (e instanceof NoTree || (e instanceof ApiError && e.status === 404) || tree === undefined)) set(null);
       return null;
     })
@@ -401,16 +428,58 @@ export function directionTreeAwaitsHello(pending: boolean) {
   w?.resolve(reading ?? (tree === undefined ? read() : Promise.resolve(tree)));
 }
 
-/** Reads the tree because it changed (a `directions` push): a read already out may have left before the change, so
- *  one more follows it, once however many pushes come meanwhile. */
-export function refreshDirectionTree(): Promise<DirectionTree | null> {
-  if (!reading) return read();
+function scheduleOrRead(): Promise<DirectionTree | null> {
+  const wait = treeBackoff.remainingMs(currentTreePath());
+  if (wait <= 0) return read();
+  if (backoffPromise) return backoffPromise;
+  const n = generation;
+  let resolve!: (value: DirectionTree | null) => void;
+  backoffPromise = new Promise<DirectionTree | null>((r) => { resolve = r; });
+  backoffResolve = resolve;
+  backoffTimer = setTimeout(() => {
+    backoffTimer = undefined;
+    const done = backoffResolve;
+    backoffResolve = null;
+    backoffPromise = null;
+    if (n !== generation) {
+      done?.(null);
+      return;
+    }
+    void read().then((res) => done?.(res));
+  }, wait);
+  return backoffPromise;
+}
+
+/** Reads the tree because it changed (a `directions` push or post-write refresh): a read already out may have left
+ *  before the change, so one more follows it, once however many pushes come meanwhile. Pass `{ force: true }` after an
+ *  explicit user write to clear backoff and read immediately. */
+export function refreshDirectionTree(opts?: { force?: boolean }): Promise<DirectionTree | null> {
+  const force = opts?.force === true;
+  if (force) {
+    treeBackoff.reset(currentTreePath());
+    if (!reading) {
+      const pending = takeBackoffResolve();
+      const next = read(true);
+      if (pending) void next.then((res) => pending(res));
+      return next;
+    }
+    queuedForce = true;
+  }
+  if (!reading) return scheduleOrRead();
   if (!queued) {
     const n = generation;
     queued = reading.then(() => {
       if (n !== generation) return null;
+      const forceNow = queuedForce;
+      queuedForce = false;
       queued = null;
-      return read();
+      if (forceNow) {
+        const pending = takeBackoffResolve();
+        const next = read(true);
+        if (pending) void next.then((res) => pending(res));
+        return next;
+      }
+      return scheduleOrRead();
     });
   }
   return queued;
@@ -418,6 +487,9 @@ export function refreshDirectionTree(): Promise<DirectionTree | null> {
 
 function discardReads() {
   generation++;
+  queuedForce = false;
+  clearBackoffTimer();
+  treeBackoff.reset();
   for (const abort of activeAborts) abort.abort();
   activeAborts.clear();
   reading = null;

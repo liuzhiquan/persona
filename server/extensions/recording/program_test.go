@@ -87,8 +87,8 @@ func TestManifestIsValidSkeleton(t *testing.T) {
 	if api.ID != extensionID || api.Prefix != "recordings" {
 		t.Errorf("api contribution = %+v, want id recording and prefix recordings", api)
 	}
-	if len(api.Routes) != 25 {
-		t.Errorf("api routes = %d, want 25", len(api.Routes))
+	if len(api.Routes) != 22 {
+		t.Errorf("api routes = %d, want 22", len(api.Routes))
 	}
 	if len(api.Events) != 1 || api.Events[0] != "meeting_live" {
 		t.Errorf("api events = %v, want [meeting_live]", api.Events)

@@ -4,8 +4,17 @@
 // inline IntegrationDetail (#14868) mounting, and a lazy-loaded Data Flow view (#15423).
 import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { t } from "../../i18n";
-import { credentialOwner, subscribeCredentialOwner } from "../../lib/api";
+import { credentialOwner, getToken, subscribeCredentialOwner } from "../../lib/api";
 import { connectorBrand } from "../../lib/connectors";
+import {
+  currentHubScope,
+  dismissStarterPack,
+  findStarterPack,
+  isStarterPackDismissed,
+  STARTER_PACK_ID,
+  starterPackScopeKey,
+} from "../../lib/extension-discover";
+import { getCatalog, type CatalogItem } from "../../lib/extension-market";
 import { extensionDetail, type HubExtensionDetail, type JsonObject } from "../../lib/extensions";
 import { ExtensionOwnerScope } from "../../lib/extension-owner";
 import type { IntegrationCategoryID } from "../../lib/capabilities-catalog-wire";
@@ -54,6 +63,8 @@ import {
   type SubscriptionAlertSummary,
 } from "./integrations/catalog";
 import { ownedAssistant } from "../../lib/scoped-assistant-api";
+import { useScopedAssistant } from "../../lib/useScopedAssistant";
+import { StarterPackCard } from "./StarterPackCard";
 import { AdvancedBuiltinGroup, CapabilityControlsBar } from "./integrations/CategoryFilterBar";
 import { useExtensionBinding } from "./integrations/extensionDrafts";
 import { IntegrationReadProblem, type IntegrationDetailModel } from "./integrations/detailModel";
@@ -426,6 +437,62 @@ function IntegrationsForManager({
   const data = useIntegrationData(route, managerId, compactList, isCrossAssistant);
   const { items, loaded, loading, markets, hasInboxSources, categories: serverCategories, supportsCategories } = data;
   const [sourcesReload, setSourcesReload] = useState(0);
+  const starterScopeKey = starterPackScopeKey(currentHubScope(), managerId);
+  const { client: starterMarketClient } = useScopedAssistant(ownedAssistant(managerId), "extension-market", "starter-pack");
+  const [starterPack, setStarterPack] = useState<CatalogItem | null>(null);
+  const [starterDismissed, setStarterDismissed] = useState(() => isStarterPackDismissed(starterScopeKey, STARTER_PACK_ID));
+  const starterFetchedRef = useRef(false);
+  const hasInstalledMarketExtension = useMemo(
+    () => items.some((it) => it.kind === "extension" && !it.builtinExtension && it.extension?.source !== "builtin"),
+    [items],
+  );
+  const { errors: loadErrors, error: catalogError, errorRaw: catalogErrorRaw, refresh: retryCatalog } = data;
+
+  // Lazily check the official catalog once when signed in, no non-built-in extension is installed yet,
+  // and the starter pack has not been dismissed. Offline or failed reads degrade silently.
+  useEffect(() => {
+    if (
+      starterFetchedRef.current ||
+      view.kind !== "list" ||
+      compactList ||
+      !loaded ||
+      Boolean(catalogError) ||
+      Boolean(offline) ||
+      !markets ||
+      isCrossAssistant ||
+      hasInstalledMarketExtension ||
+      starterDismissed ||
+      isStarterPackDismissed(starterScopeKey, STARTER_PACK_ID) ||
+      !getToken()
+    ) {
+      return;
+    }
+    starterFetchedRef.current = true;
+    let live = true;
+    void getCatalog("", "", false, owner, starterMarketClient)
+      .then((cat) => {
+        if (live) setStarterPack(findStarterPack(cat));
+      })
+      .catch(() => {
+        // Marketplace offline or unreachable: keep quiet without showing an error banner.
+      });
+    return () => {
+      live = false;
+    };
+  }, [
+    view.kind,
+    compactList,
+    loaded,
+    catalogError,
+    offline,
+    markets,
+    isCrossAssistant,
+    hasInstalledMarketExtension,
+    starterDismissed,
+    starterScopeKey,
+    owner,
+    starterMarketClient,
+  ]);
 
   const [attentionFilter, setAttentionFilter] = useState(false);
   const [sourceFilter, setSourceFilter] = useState<IntegrationSourceFilter>("all");
@@ -1018,7 +1085,6 @@ function IntegrationsForManager({
     </div>
   );
 
-  const { errors: loadErrors, error: catalogError, errorRaw: catalogErrorRaw, refresh: retryCatalog } = data;
   const hiddenByToggle = hideUnconfigured && unconfiguredHiddenCount > 0;
   const attentionRows = listLayout === "grouped"
     ? (categoryGrouped ? categoryGrouped.attention : capabilityGrouped.attention)
@@ -1032,8 +1098,29 @@ function IntegrationsForManager({
       : "settings-integrations.group_other";
   const emptyFiltered = supportsCategories ? hasActiveCapabilityFilter : activeFilter !== "all";
 
+  const showStarterPack = Boolean(
+    starterPack &&
+    !hasInstalledMarketExtension &&
+    !starterDismissed &&
+    !compactList &&
+    !isCrossAssistant &&
+    !catalogError &&
+    !offline,
+  );
+
   const listBody = (
     <>
+      {showStarterPack && starterPack && (
+        <StarterPackCard
+          pack={starterPack}
+          compact
+          onPreview={() => go({ kind: "item", market: starterPack.market, id: starterPack.id })}
+          onDismiss={() => {
+            dismissStarterPack(starterScopeKey, starterPack.id);
+            setStarterDismissed(true);
+          }}
+        />
+      )}
       {catalogError && (
         !loaded && items.length === 0 ? (
           <Group anchor="integrations">

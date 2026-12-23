@@ -42,8 +42,9 @@ const (
 // (the owner stamp learned from list reads) instead of only the request's manager selector. The literals mirror
 // assistantwire.RouteTaskRounds and assistantwire.RouteTaskReport without importing the wire package.
 const (
-	todoRoundsTaskGet = "GET /api/v1/tasks/{id}/rounds"
-	todoReportTaskGet = "GET /api/v1/tasks/{id}/reports/{report}"
+	todoRoundsTaskGet   = "GET /api/v1/tasks/{id}/rounds"
+	todoReportTaskGet   = "GET /api/v1/tasks/{id}/reports/{report}"
+	todoRestoredTaskPut = "PUT /api/v1/tasks/{id}/restored"
 )
 
 // TodoOwnerRoute reports whether the route acts on one to-do by its {id} and the hub should forward it to the manager
@@ -52,7 +53,7 @@ const (
 func TodoOwnerRoute(pattern string) bool {
 	return strings.Contains(pattern, "/todos/{id}") ||
 		pattern == todoThreadTaskPut || pattern == todoThreadTaskDelete ||
-		pattern == todoRoundsTaskGet || pattern == todoReportTaskGet
+		pattern == todoRoundsTaskGet || pattern == todoReportTaskGet || pattern == todoRestoredTaskPut
 }
 
 // ExecutionMachine is the computer execution check r names: GET's ?machine=, otherwise the "machine" field of its JSON

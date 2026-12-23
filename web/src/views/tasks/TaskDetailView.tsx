@@ -44,10 +44,16 @@ import {
 import { stateName } from "../../lib/state-labels";
 import type { AgentState } from "../../lib/types";
 import { HandoverDialog } from "../../features/tasks/lazy-task-dialog";
+import { coreTaskGlance } from "../../features/tasks/glance";
+import { useReachableTask } from "../../features/tasks/todo-reads";
+import { agentName } from "../../lib/agent-kind";
+import { CriterionLine } from "../assistant/CriterionLine";
+import { TaskGlanceCard } from "../assistant/TaskGlance";
 import RolePipelineUpgradeDialog from "../assistant/RolePipelineUpgradeDialog";
+import { FindingDropScope } from "../assistant/FindingDropScope";
 import { ExecutionPermission, primaryExecutionOption, useExecutionChoice } from "../assistant/ExecutionPermission";
 import { DecisionLaterNotice, useDecisionLater } from "../../features/tasks/DecisionLater";
-import { Button, cx, Dialog, IconButton, Loading, Menu, Pill, toast, useMenu } from "../../ui/atoms";
+import { Button, cx, Dialog, IconButton, Loading, Menu, Pill, toast, useMenu, useNow } from "../../ui/atoms";
 import { sayStillRunning } from "../../lib/still-running";
 import { AttachmentTray } from "../../ui/AttachmentTray";
 import { DisclosureSection } from "../../ui/DisclosureSection";
@@ -106,7 +112,6 @@ import {
   type TaskGateInput,
   type TaskLinkRole,
   type TaskTimeline,
-  taskStatusLabel,
   taskCompositeKey,
 } from "../../features/tasks";
 import {
@@ -116,7 +121,7 @@ import {
   type TaskDetailBreadcrumbData,
   type TaskDetailHeaderBridge,
 } from "./TaskDetailHeaderContext";
-import { BlockerTarget, TaskBlockedBySection, TaskBlocksSection, TaskTitleLink } from "./TaskBlockers";
+import { BlockerTarget, handoffBlocker, TaskBlockedBySection, TaskBlocksSection, TaskTitleLink, type TaskBlocker } from "./TaskBlockers";
 import { TaskStartFailureCard } from "./TaskStartFailureCard";
 import { TaskPipelineUpgradeItem } from "./tasks-detail-toolbar-actions";
 import { TasksRailToggle, TasksSessionToggle } from "./TasksRailToggle";
@@ -217,10 +222,12 @@ function externalRunTone(status: string): "green" | "orange" | "danger" | "muted
   return "muted";
 }
 
-function criterionStateTone(state: string): "green" | "danger" | "muted" {
-  if (state === "met") return "green";
-  if (state === "not_met") return "danger";
-  return "muted";
+/** The card's states that already say what the task waits for. */
+const WAIT_SAID: ReadonlySet<string> = new Set(["prerequisite", "waiting", "usage_limit"]);
+
+function criterionMark(state: string): "met" | "missing" | "dropped" | "open" {
+  if (state === "met" || state === "dropped") return state;
+  return state === "not_met" ? "missing" : "open";
 }
 
 function criterionStateLabel(state: string): string {
@@ -308,8 +315,6 @@ function detectedUrlLabel(kind: string): string {
 }
 
 /** Threshold (~6 lines) above which Markdown notes fold by default with a smooth bottom fade. */
-const NOTES_COLLAPSE_MAX_PX = 148;
-const NOTES_COLLAPSE_HYSTERESIS_PX = 24;
 
 function isLongNotesFallback(text: string): boolean {
   const lines = text.split(/\r?\n/);
@@ -855,6 +860,11 @@ export function TaskDetailView({
     if (offersHandOver) void HandoverDialog.preload();
   }, [offersHandOver]);
   const machines = useStore((s) => s.machines);
+  const machineName = (id: string) => machines.find((m) => m.id === id)?.name ?? id;
+  const now = useNow(60_000);
+  // its supervisor waits for another task's result: that task by its name, a link once it was read (it may be gone)
+  const parkedOn = task && !isTerminalTaskPhase(task.phase) && task.supervision?.state === "parked" ? task.supervision.parked?.handoff : undefined;
+  const parkedTask = useReachableTask(parkedOn?.todo_id, targetManager);
   const handoverTodo = useMemo<Todo | undefined>(
     () =>
       task && {
@@ -882,8 +892,7 @@ export function TaskDetailView({
     const measure = () => {
       const sh = el.scrollHeight;
       if (sh > 0) {
-        setNotesOverflow(tabbed ? sh > 2 * parseFloat(getComputedStyle(el.querySelector(".prose-j") ?? el).lineHeight) + 4
-          : sh > NOTES_COLLAPSE_MAX_PX + NOTES_COLLAPSE_HYSTERESIS_PX);
+        setNotesOverflow(sh > 2 * parseFloat(getComputedStyle(el.querySelector(".prose-j") ?? el).lineHeight) + 4);
       } else {
         setNotesOverflow(isLongNotesFallback(notesBody));
       }
@@ -893,7 +902,7 @@ export function TaskDetailView({
     const obs = new ResizeObserver(measure);
     obs.observe(el);
     return () => obs.disconnect();
-  }, [notesBody, editingNotes, notesExpanded, taskId, tabbed]);
+  }, [notesBody, editingNotes, notesExpanded, taskId]);
   const isMultiAssistant = multiManager(roster);
   const managerDisplayName = useMemo(() => {
     if (!isMultiAssistant) return undefined;
@@ -1646,7 +1655,7 @@ export function TaskDetailView({
           <Icon name={active ? "clock" : "check"} size={16} className={active ? "text-accent-ink" : "text-green"} />
           <span>
             {ag.title?.trim() || agentLookup(ag.machine_id, ag.session_id)?.title || t("todo-timeline.agent")}
-            <span className="block text-meta text-ink-2">{[pillLabel, ag.machine_id].filter(Boolean).join(" · ")}</span>
+            <span className="block text-meta text-ink-2">{[pillLabel, machineName(ag.machine_id)].filter(Boolean).join(" · ")}</span>
           </span>
           <Icon name="chevronRight" size={15} className="text-ink-3" />
         </button>
@@ -1660,7 +1669,7 @@ export function TaskDetailView({
           {pillLabel}
         </span>
         <span className="truncate text-submeta text-ink-3">
-          {[ag.machine_id, ag.agent, ago(ag.linked_at)].filter(Boolean).join(" · ")}
+          {[machineName(ag.machine_id), ag.agent && agentName(ag.agent), ago(ag.linked_at)].filter(Boolean).join(" · ")}
         </span>
       </div>
       )}
@@ -1898,12 +1907,13 @@ export function TaskDetailView({
   const waitReasonText = taskWaitWords(task.wait);
   const showStageBar = task.stage_kind !== "general" && todoStageIndex(task.stage) >= 0;
   const gates = detail.gates ?? [];
-  const activeGates = gates.filter((g) => g.state === "active");
+  const recordedGates = gates.filter((g) => g.state === "active");
+  const activeGates: TaskBlocker[] = parkedOn?.todo_id && !recordedGates.some((g) => g.target === parkedOn.todo_id)
+    ? [handoffBlocker(parkedOn, parkedTask), ...recordedGates] : recordedGates;
   const historicalGates = gates.filter((g) => g.state !== "active");
   const links = detail.links ?? [];
   const hasExternalSources =
     externalSources.repoGroups.length > 0 || externalSources.otherItems.length > 0 || linkFormOpen;
-  const repeatedWait = tabbed && showProgressTimeline && progress?.latest.trim() === waitReasonText;
   const decisions = detail.decisions ?? [];
   const criteria = detail.criteria ?? [];
   const expectedMinutes = taskExpectedMinutes(task);
@@ -1923,15 +1933,38 @@ export function TaskDetailView({
       {t("tasks-core.brief_expect")}: {t("tasks-core.brief_expect_minutes", { minutes: expectedMinutes })}
     </span>
   ) : null;
-  const criteriaMetCount = criteria.filter((c) => c.state === "met").length;
-  const criteriaActiveTotal = criteria.filter((c) => c.state !== "dropped").length || criteria.length;
+  const lead = primaryActiveAgent && agentLookup(primaryActiveAgent.machine_id, primaryActiveAgent.session_id);
+  const glance = coreTaskGlance(task, criteria, { now, machines, session: agentLookup, lead });
+  const saidWait = WAIT_SAID.has(glance.state) || (tabbed && showProgressTimeline && progress?.latest.trim() === waitReasonText);
+
+  const briefWords = <>
+    {showBriefGoal && task.brief?.goal && (
+      <div className="flex flex-col gap-0.5" data-testid="task-brief-goal">
+        <div className={tabbed ? "tasks-core-section-heading" : "text-submeta font-medium text-ink-3"}>
+          <span>{t("tasks-core.brief_goal")}</span>
+          {tabbed && criteria.length === 0 && expectedTimeMeta}
+        </div>
+        <p className="text-meta text-ink whitespace-pre-wrap [overflow-wrap:anywhere]">{task.brief.goal}</p>
+      </div>
+    )}
+    {outOfBounds.length > 0 && (
+      <div className={cx("flex flex-col gap-0.5", tabbed && "order-1 text-ink-2")}>
+        <span className="text-submeta font-medium text-ink-3">{t("tasks-core.brief_out_of_bounds")}</span>
+        <ul className="list-disc pl-4 text-tree-row text-ink-2">
+          {outOfBounds.map((item, idx) => (
+            <li key={idx} className="[overflow-wrap:anywhere]">{item}</li>
+          ))}
+        </ul>
+      </div>
+    )}
+  </>;
 
   const notesToggle = notesOverflow && !editingNotes && (
     // expands or collapses long markdown task notes
     <button type="button" data-testid="task-notes-toggle" aria-expanded={notesExpanded}
       aria-controls={notesContentId} onClick={() => setNotesExpanded((v) => !v)} className="task-detail-notes-toggle">
       <Icon name="chevron" size={12} stroke={2.2} className={cx("task-detail-notes-chevron", notesExpanded && "rotate-180")} />
-      <span>{notesExpanded ? t("tasks-core.notes_collapse") : t(tabbed ? "tasks-core.expand_full" : "tasks-core.notes_expand")}</span>
+      <span>{notesExpanded ? t("tasks-core.notes_collapse") : t("tasks-core.expand_full")}</span>
     </button>
   );
   const stageBar = showStageBar && (
@@ -2334,63 +2367,23 @@ export function TaskDetailView({
                 )}
               </div>
 
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-label text-ink-3" data-testid="task-detail-meta">
-                <span
-                  className="tasks-core-pill"
-                  data-tone={tone}
-                  data-testid="task-detail-status"
-                >
-                  <span
-                    className="tasks-core-status-dot"
-                    data-tone={tone}
-                    data-phase={typeof parsedPhase === "string" ? parsedPhase : "unknown"}
-                    aria-hidden="true"
-                  />
-                  <span>{taskStatusLabel(task)}</span>
-                </span>
-
-                {task.quiet && (
-                  <>
-                    <span aria-hidden="true">·</span>
-                    <span className="tasks-core-pill" data-tone="muted">
-                      {t("tasks-core.action_quiet_on")}
-                    </span>
-                  </>
-                )}
-
-                {!tabbed && <>
-                {activeAgents.length > 0 && (
-                  <>
-                    <span aria-hidden="true">·</span>
-                    <span className="tabular-nums text-ink-2">
-                      {t("tasks-core.agent_count", { count: activeAgents.length })}
-                    </span>
-                  </>
-                )}
-
-                {/* Single-assistant view omits redundant assistant name; shown only in multi-assistant hubs */}
-                {managerDisplayName && (
-                  <>
-                    <span aria-hidden="true">·</span>
+              {/* Single-assistant view omits redundant assistant name; shown only in multi-assistant hubs */}
+              {(task.quiet || (!tabbed && managerDisplayName)) && (
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-label text-ink-3" data-testid="task-detail-meta">
+                  {task.quiet && <span className="tasks-core-pill" data-tone="muted">{t("tasks-core.action_quiet_on")}</span>}
+                  {!tabbed && managerDisplayName && (
                     <span data-testid="task-detail-manager" className="text-ink-2">
                       {t("tasks-core.meta_manager", { name: managerDisplayName })}
                     </span>
-                  </>
-                )}
-
-                <span aria-hidden="true">·</span>
-                <span className="tabular-nums">
-                  {t("tasks-core.meta_updated", { time: ago(task.updated_at) || formatDate(task.updated_at) })}
-                </span>
-                <span aria-hidden="true">·</span>
-                <span className="tabular-nums">
-                  {t("tasks-core.meta_created", { time: formatDate(task.created_at) })}
-                </span>
-                </>}
-              </div>
+                  )}
+                </div>
+              )}
 
               {!tabbed && stageBar}
             </section>
+            </>}
+            glance={<TaskGlanceCard glance={glance} />}
+            attention={<>
             {/* Keep failures and pending questions actionable above every tab. */}
             {task.start_error && (
               <TaskStartFailureCard
@@ -2511,11 +2504,20 @@ export function TaskDetailView({
                               {isRec ? ` · ${t("tasks-core.ask_recommended")}` : ""}
                             </Button>
                           );
-                          if (!permission) return action;
+                          const option = opt.drops_findings?.length ? (
+                            <div key={opt.label} className="flex min-w-0 basis-full flex-col gap-2">
+                              <div className="min-w-0 [overflow-wrap:anywhere]">
+                                <strong>{opt.label}</strong>
+                                <FindingDropScope ids={opt.drops_findings} />
+                              </div>
+                              {action}
+                            </div>
+                          ) : action;
+                          if (!permission) return option;
                           return (
                             <div key={permission.key} className="flex min-w-0 basis-full flex-col gap-2">
                               <ExecutionPermission choice={permission} disabled={!canWrite || Boolean(busyAction)} />
-                              {action}
+                              {option}
                             </div>
                           );
                         })}
@@ -2623,7 +2625,7 @@ export function TaskDetailView({
             {/* After the timeline: before the wait banner in the default layout, after it on the tabbed Progress tab. The wait slot stays falsy when there is no wait. */}
             <TaskCoveredByBanner taskId={task.id} onOpen={handleSlotOpenTask} />
             </>}
-            wait={waitReasonText && (!repeatedWait || task.wait?.until) && !(waitKey === "dependency" && activeGates.length > 0) && (
+            wait={waitReasonText && (!saidWait || task.wait?.until) && !(waitKey === "dependency" && activeGates.length > 0) && (
               <div
                 className={tabbed ? "flex flex-wrap items-center gap-2 text-meta text-ink-2" : "task-detail-wait-banner"}
                 data-tone={tone}
@@ -2636,7 +2638,7 @@ export function TaskDetailView({
                   className="task-detail-wait-icon"
                 />
                 <span className="min-w-0 flex-1 font-medium text-ink [overflow-wrap:anywhere]">
-                  {!repeatedWait && waitReasonText}
+                  {!saidWait && waitReasonText}
                 </span>
                 {task.wait?.until && (
                   <span className="shrink-0 text-submeta text-ink-3 tabular-nums whitespace-nowrap">
@@ -3222,73 +3224,37 @@ export function TaskDetailView({
             )}
             brief={hasBriefSection && (
               <section className="tasks-core-section flex flex-col gap-3" data-testid="task-brief-section">
-                {!tabbed && (
-                  <div className="tasks-core-section-heading">
-                    <span className="inline-flex items-center gap-2">
-                      <span>{t("tasks-core.section_brief")}</span>
-                      {criteria.length > 0 && (
-                        <span
-                          className="tasks-core-pill tabular-nums"
-                          data-tone={criteriaMetCount === criteriaActiveTotal ? "green" : "muted"}
-                          data-testid="task-criteria-progress"
-                        >
-                          {t("tasks-core.criteria_progress", { met: criteriaMetCount, total: criteriaActiveTotal })}
-                        </span>
-                      )}
-                    </span>
-                    {expectedTimeMeta}
-                  </div>
-                )}
-                {tabbed && criteria.length === 0 && !showBriefGoal && expectedTimeMeta && (
+                {criteria.length === 0 && !(tabbed && showBriefGoal) && expectedTimeMeta && (
                   <div className="tasks-core-section-heading">
                     <span>{t("tasks-core.section_brief")}</span>
                     {expectedTimeMeta}
                   </div>
                 )}
-                {showBriefGoal && task.brief?.goal && (
-                  <div className="flex flex-col gap-0.5" data-testid="task-brief-goal">
-                    <div className={tabbed ? "tasks-core-section-heading" : "text-submeta font-medium text-ink-3"}>
-                      <span>{t("tasks-core.brief_goal")}</span>
-                      {tabbed && criteria.length === 0 && expectedTimeMeta}
-                    </div>
-                    <p className="text-meta text-ink whitespace-pre-wrap [overflow-wrap:anywhere]">{task.brief.goal}</p>
-                  </div>
-                )}
-
-                {outOfBounds.length > 0 && (
-                  <div className={cx("flex flex-col gap-0.5", tabbed && "order-1 text-ink-2")}>
-                    <span className="text-submeta font-medium text-ink-3">{t("tasks-core.brief_out_of_bounds")}</span>
-                    <ul className="list-disc pl-4 text-tree-row text-ink-2">
-                      {outOfBounds.map((item, idx) => (
-                        <li key={idx} className="[overflow-wrap:anywhere]">{item}</li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-
+                {tabbed && briefWords}
                 {criteria.length > 0 && (
-                  <div className="flex flex-col gap-1.5">
-                    <div className={tabbed ? "tasks-core-section-heading" : "text-submeta font-medium text-ink-3"}>
-                      <span>{t("tasks-core.brief_criteria")}</span>
-                      {tabbed && expectedTimeMeta}
+                  <div className="flex flex-col gap-1">
+                    <div className="tasks-core-section-heading">
+                      <span className="inline-flex items-baseline gap-2">
+                        <span>{t("tasks-core.brief_criteria")}</span>
+                        <span className="text-label font-normal tabular-nums text-ink-3" data-testid="task-criteria-progress">
+                          {glance.checks ? `${glance.checks.met} / ${glance.checks.total}` : ""}
+                        </span>
+                      </span>
+                      {expectedTimeMeta}
                     </div>
                     <ul className="tasks-core-criteria-list" data-testid="task-criteria-list">
                       {criteria.map((c, idx) => (
-                        <li key={idx} className="tasks-core-criteria-item">
-                          <div className="tasks-core-criteria-head">
-                            {tabbed && <span className="task-criterion-number">{String(idx + 1).padStart(2, "0")}</span>}
-                            <span className="min-w-0 flex-1 text-meta text-ink [overflow-wrap:anywhere]">{c.criterion}</span>
-                            <span className="tasks-core-pill" data-tone={criterionStateTone(c.state)}>
-                              {criterionStateLabel(c.state)}
-                            </span>
-                          </div>
-                          {c.evidence && (
-                            <p className="tasks-core-criteria-evidence">{c.evidence}</p>
-                          )}
-                        </li>
+                        <CriterionLine key={idx} text={c.criterion} mark={criterionMark(c.state)} state={criterionStateLabel(c.state)} evidence={c.evidence} />
                       ))}
                     </ul>
                   </div>
+                )}
+
+                {!tabbed && (showBriefGoal || outOfBounds.length > 0) && (
+                  <DisclosureSection testId="task-brief-fold" headerClassName="flex min-h-9 w-full min-w-0 items-center gap-2 text-meta font-medium text-ink pointer-coarse:min-h-11"
+                    header={t("tasks-core.brief_only")} bodyClassName="flex flex-col gap-2 pb-1 pl-5">
+                    {briefWords}
+                  </DisclosureSection>
                 )}
 
                 {reviewRounds.length > 0 && (
@@ -3671,138 +3637,128 @@ export function TaskDetailView({
               </section>
             )}
             notes={(editingNotes || Boolean(notesBody) || canWrite) && (
-              <section className={cx("tasks-core-section flex flex-col gap-2", tabbed && "task-detail-spec")} data-testid="task-notes-section">
-                <div className="tasks-core-section-heading">
-                  <span className="inline-flex items-center gap-2">
-                    <span>{t("tasks-core.section_notes")}</span>
-                    {(savingNotes || notesSaved) && (
-                      <span
-                        data-testid="task-notes-status"
-                        aria-live="polite"
-                        className="font-normal text-submeta text-ink-3"
-                      >
-                        {savingNotes ? t("tasks-core.saving") : t("tasks-core.saved")}
-                      </span>
-                    )}
-                  </span>
-                  {canWrite && !editingNotes && Boolean(notesBody) && (
-                    // switches task notes section into markdown edit mode
-                    <Button
-                      tone="quiet"
-                      size="sm"
-                      icon="pencil"
-                      testId="task-notes-edit-btn"
-                      onClick={startEditNotes}
-                    >
-                      {t("tasks-core.notes_edit")}
-                    </Button>
+              <section aria-label={t("tasks-core.section_notes")} className="task-detail-spec flex min-w-0 items-start gap-2" data-testid="task-notes-section">
+                <div className="flex min-w-0 flex-1 flex-col gap-2">
+                  {(savingNotes || notesSaved) && (
+                    <span data-testid="task-notes-status" aria-live="polite" className="text-submeta text-ink-3">
+                      {savingNotes ? t("tasks-core.saving") : t("tasks-core.saved")}
+                    </span>
                   )}
-                </div>
 
-                {editingNotes && canWrite ? (
-                  <div className="tasks-core-notes-box" data-editing="true">
-                    <textarea
-                      ref={notesInputRef}
-                      aria-label={t("tasks-core.notes_label")}
-                      aria-busy={savingNotes || undefined}
-                      data-testid="task-notes-input"
-                      value={notesDraft}
-                      disabled={savingNotes}
-                      rows={6}
-                      placeholder={t("tasks-core.notes_placeholder")}
-                      onChange={(e) => setNotesDraft(e.target.value)}
-                      onBlur={() => {
-                        if (notesSkipBlurRef.current) {
-                          notesSkipBlurRef.current = false;
-                          return;
-                        }
-                        void commitNotesEdit();
-                      }}
-                      onKeyDown={(e) => {
-                        if (composing(e.nativeEvent)) return;
-                        if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-                          e.preventDefault();
-                          notesSkipBlurRef.current = true;
+                  {editingNotes && canWrite ? (
+                    <div className="tasks-core-notes-box" data-editing="true">
+                      <textarea
+                        ref={notesInputRef}
+                        aria-label={t("tasks-core.notes_label")}
+                        aria-busy={savingNotes || undefined}
+                        data-testid="task-notes-input"
+                        value={notesDraft}
+                        disabled={savingNotes}
+                        rows={6}
+                        placeholder={t("tasks-core.notes_placeholder")}
+                        onChange={(e) => setNotesDraft(e.target.value)}
+                        onBlur={() => {
+                          if (notesSkipBlurRef.current) {
+                            notesSkipBlurRef.current = false;
+                            return;
+                          }
                           void commitNotesEdit();
-                        } else if (e.key === "Escape") {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          cancelEditNotes();
-                        }
-                      }}
-                      className="tasks-core-notes-input"
-                    />
-                    <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-submeta text-ink-3">
-                      <span>{t("tasks-core.notes_edit_hint")}</span>
-                      <div className="flex shrink-0 items-center gap-1.5" onMouseDown={(e) => e.preventDefault()}>
-                        {/* cancels inline task notes editing */}
+                        }}
+                        onKeyDown={(e) => {
+                          if (composing(e.nativeEvent)) return;
+                          if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+                            e.preventDefault();
+                            notesSkipBlurRef.current = true;
+                            void commitNotesEdit();
+                          } else if (e.key === "Escape") {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            cancelEditNotes();
+                          }
+                        }}
+                        className="tasks-core-notes-input"
+                      />
+                      <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-submeta text-ink-3">
+                        <span>{t("tasks-core.notes_edit_hint")}</span>
+                        <div className="flex shrink-0 items-center gap-1.5" onMouseDown={(e) => e.preventDefault()}>
+                          {/* cancels inline task notes editing */}
+                          <Button
+                            tone="quiet"
+                            size="sm"
+                            disabled={savingNotes}
+                            onClick={cancelEditNotes}
+                          >
+                            {t("tasks-core.cancel")}
+                          </Button>
+                          {/* saves inline task notes editing */}
+                          <Button
+                            tone="primary"
+                            size="sm"
+                            busy={savingNotes}
+                            onClick={() => {
+                              notesSkipBlurRef.current = true;
+                              void commitNotesEdit();
+                            }}
+                          >
+                            {t("tasks-core.save")}
+                          </Button>
+                        </div>
+                      </div>
+                    </div>
+                  ) : notesBody ? (
+                    <div className="task-detail-notes-reading" data-testid="task-notes-display">
+                      <div
+                        id={notesContentId}
+                        ref={notesContentRef}
+                        className="task-detail-notes-content"
+                        data-collapsible={notesOverflow ? "true" : "false"}
+                        data-collapsed={notesOverflow && !notesExpanded ? "true" : "false"}
+                      >
+                        <Markdown text={task.notes ?? ""} small lineBreaks />
+                      </div>
+                      {notesToggle}
+                    </div>
+                  ) : canWrite ? (
+                    // empty-state click-to-edit trigger for task notes
+                    <button
+                      type="button"
+                      data-testid="task-notes-empty-trigger"
+                      onClick={startEditNotes}
+                      className="task-detail-notes-empty"
+                    >
+                      <Icon name="pencil" size={13} className="shrink-0" />
+                      <span>{t("tasks-core.notes_placeholder")}</span>
+                    </button>
+                  ) : null}
+
+                  {notesError && (
+                    <div className="tasks-core-inline-error" role="alert" data-testid="task-notes-error">
+                      <span className="min-w-0 flex-1">{notesError}</span>
+                      <span onMouseDown={(e) => e.preventDefault()}>
+                        {/* retries saving an inline notes edit error */}
                         <Button
                           tone="quiet"
                           size="sm"
-                          disabled={savingNotes}
-                          onClick={cancelEditNotes}
-                        >
-                          {t("tasks-core.cancel")}
-                        </Button>
-                        {/* saves inline task notes editing */}
-                        <Button
-                          tone="primary"
-                          size="sm"
                           busy={savingNotes}
-                          onClick={() => {
-                            notesSkipBlurRef.current = true;
-                            void commitNotesEdit();
-                          }}
+                          onClick={() => void commitNotesEdit()}
                         >
-                          {t("tasks-core.save")}
+                          {t("tasks-core.retry_save")}
                         </Button>
-                      </div>
+                      </span>
                     </div>
-                  </div>
-                ) : notesBody ? (
-                  <div className="task-detail-notes-reading" data-testid="task-notes-display">
-                    <div
-                      id={notesContentId}
-                      ref={notesContentRef}
-                      className="task-detail-notes-content"
-                      data-collapsible={notesOverflow ? "true" : "false"}
-                      data-collapsed={notesOverflow && !notesExpanded ? "true" : "false"}
-                    >
-                      <Markdown text={task.notes ?? ""} small lineBreaks />
-                      {!tabbed && notesOverflow && !notesExpanded && (
-                        <div className="task-detail-notes-fade" aria-hidden="true" />
-                      )}
-                    </div>
-                    {notesToggle}
-                  </div>
-                ) : canWrite ? (
-                  // empty-state click-to-edit trigger for task notes
-                  <button
-                    type="button"
-                    data-testid="task-notes-empty-trigger"
+                  )}
+                </div>
+                {canWrite && !editingNotes && Boolean(notesBody) && (
+                  // switches task notes section into markdown edit mode
+                  <Button
+                    tone="quiet"
+                    size="sm"
+                    icon="pencil"
+                    testId="task-notes-edit-btn"
                     onClick={startEditNotes}
-                    className="task-detail-notes-empty"
                   >
-                    <Icon name="pencil" size={13} className="shrink-0" />
-                    <span>{t("tasks-core.notes_placeholder")}</span>
-                  </button>
-                ) : null}
-
-                {notesError && (
-                  <div className="tasks-core-inline-error" role="alert" data-testid="task-notes-error">
-                    <span className="min-w-0 flex-1">{notesError}</span>
-                    <span onMouseDown={(e) => e.preventDefault()}>
-                      {/* retries saving an inline notes edit error */}
-                      <Button
-                        tone="quiet"
-                        size="sm"
-                        busy={savingNotes}
-                        onClick={() => void commitNotesEdit()}
-                      >
-                        {t("tasks-core.retry_save")}
-                      </Button>
-                    </span>
-                  </div>
+                    {t("tasks-core.notes_edit")}
+                  </Button>
                 )}
               </section>
             )}
@@ -3896,6 +3852,9 @@ export function TaskDetailView({
                 </ol>
               </section>
             )}
+            dates={<p className="text-label tabular-nums text-ink-3" data-testid="task-detail-dates">
+              {t("tasks-core.meta_updated", { time: ago(task.updated_at) || formatDate(task.updated_at) })} · {t("tasks-core.meta_created", { time: formatDate(task.created_at) })}
+            </p>}
           />
         </div>
 

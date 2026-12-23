@@ -936,7 +936,7 @@ Conditions: AMD EPYC 9Y24 (32 logical CPUs), 123 GiB RAM, Linux 6.8, Go 1.27.3, 
 development host with light other activity; the numbers are single-run indications, not controlled benchmarks.
 "First" means a new empty `GOCACHE`: the leaf ran first, then default and the shard variants, so shared
 dependencies were already partly built. "Warm" repeats the same command with that cache. Roots use
-`go test -c -o /dev/null`; the leaf uses `go test -count=1 -run '^$' ./internal/agentexec/codex/codexhistory`.
+`go test -c -o /dev/null`; the leaf uses `go test -count=1 -run '^$' ./internal/node/agentexec/codex/codexhistory`.
 Entries are wall seconds and GNU time Maximum RSS in MiB.
 
 | Target | First normal compile s / MiB | Warm normal compile s / MiB | First race build s / MiB | Focused `-race` go test s / MiB |
@@ -948,7 +948,7 @@ Entries are wall seconds and GNU time Maximum RSS in MiB.
 | `node_assistant` | 36.02 / 5019 | 7.88 / 3127 | 74.12 / 4649 | 21.69 / 2905 |
 
 The race column is `go test -race -c -o /dev/null` for the roots; for the leaf it is the first
-`go test -race -count=1 ./internal/agentexec/codex/codexhistory`, including its initial race dependency build and
+`go test -race -count=1 ./internal/node/agentexec/codex/codexhistory`, including its initial race dependency build and
 all 13 tests. Focused runs use `-race -count=1 -run '^TestOpaqueTranscriptCacheOracleEqualMtimeTieBreak$'` for the
 leaf, `^TestShellFirstWord$` for default and the empty shard, `^TestCodexCatalogLogNamesOnlyThePath$` for
 `node_codex`, and `^TestAssistantBypassShellNames$` for `node_assistant`. Their wall time includes the cached go
@@ -1016,6 +1016,65 @@ exempt the shared helper file, and an untagged caller of such a helper (such as 
 helper-only shared file, process-wide hooks, exported methods on shared types, `-test.run=` child entries and
 cross-shard symbol references. CI does not run the three shards separately yet; the default suite remains the
 authoritative full run while the clusters and universal-test share are being measured.
+
+### Assistant and Hub test placement and fixture layering (#34788)
+
+Plan F applies to the assistant and hub roots as well as the node root: **mechanical growth of the
+`assistant_shard` and `hub_shard` clusters is frozen**. New tests go to the layer that owns the behavior instead of
+adding another root-package cluster or file-name prefix. The target has four layers:
+
+1. A business or component domain owns its implementation and the fast unit tests beside it.
+2. When several implementations share one contract, the owning domain keeps a small contract suite that each
+   implementation runs, rather than copying the scenarios into every root test file.
+3. Cross-domain black-box suites live in subpackages with **zero production `.go` files**, for example
+   `internal/assistant/<domain>/integration`, `internal/hub/integration/<cluster>`, `internal/hub/swarmhttptest`
+   and `internal/hub/storeguard`. Such directories are ordinary test clusters and need no exception.
+4. The root package keeps white-box composition and wiring plus only its narrow assembly tests. Shared fixtures
+   move with their consumers into a second-level domain testkit or `server/internal/testkit/*`, not into a new
+   root-level catch-all.
+
+Do not add a first-level `internal/assistant/*test` or `internal/hub/*test` package containing production Go, and
+do not add one whose production files declare `//persona:layer testkit` under another name. The historical exception
+list is now empty: `modeleval` lives under `assistant/models/`, `upgradetest` under `hub/updateprogram/`,
+`tunneltest` under `hub/federation/` and `setuproutestest` under `hub/routeowner/`. The allowlist may only shrink,
+and a new entry does not help because the guard compares it with the merge-base inventory.
+`TestAssistantHubTestLayerGuard` and its planted cases enforce this.
+
+The root white-box export surface is bounded separately: `export_test.go` and `export_*_test.go` directly under
+`internal/assistant` and under `internal/hub` may each total at most 150 lines across all matching files
+(`TestAssistantHubExportTestLineLimit`). Prefer a domain testkit or a typed production read-only snapshot over
+widening that surface.
+
+`testdata/assistant_hub_globals.txt` locks the remaining root-package bulk with the same AST rule as
+`node_globals.txt`: `hub_fields` (the fields of `type Hub`), `hub_mutable_globals`,
+`assistant_mutable_globals` (non-test package-level `var` names; `Service` fields stay in `assistant_root.txt`) and
+`assistant_testkit_lines` (the raw total of helper-only `testkit_*_test.go` files). All four only shrink and are
+compared with the merge base. Lower them with:
+
+```sh
+cd server
+ASSISTANT_HUB_GLOBALS_UPDATE=1 go test -count=1 -run '^TestAssistantHubGlobalsOnlyShrinks$' ./internal/archguard
+# or: python3 scripts/ci/lower_baselines.py --only assistant-hub-globals
+```
+
+An A/B test extraction or split has four acceptance red lines:
+
+1. **No assertion loss and a mutation proof.** Map every original assertion, including negative and error paths,
+   to the migrated test. For a semantic move, temporarily break the exact production condition under test (a
+   one-line mutation is enough), show that the migrated test fails for that reason, then revert the mutation and
+   rerun; name the mutation and the observed failure in the PR. A pure move may instead prove exact preservation by
+   comparing declaration bodies and the package-wide `Test`/`Benchmark`/`Fuzz`/`Example` multiset with the base.
+2. **No copied state machine.** Exercise the real production entry point and state transitions. A parallel fake
+   implementation of the logic under test does not count as a migration.
+3. **Re-exec helpers stay untagged.** A child entry named by `-test.run=^Test...$` in a string literal must be
+   linked into every shard binary that can launch it; keep its declaration (and the closure it needs) free of the
+   cluster tag, preserving any platform constraint.
+4. **Isolated, joined fixtures.** Give each fixture a throw-away `HOME` and controlled `PATH`, restore changed
+   environment and settings, cancel contexts, close pipes and listeners, and wait for spawned goroutines and
+   servers before cleanup returns.
+
+See `server/internal/archguard/assistant_hub_test_layer_guard_test.go` and
+`assistant_hub_globals_ratchet_test.go` for the exact diagnostics and planted red/green cases.
 
 ## Go build cache across worktrees
 

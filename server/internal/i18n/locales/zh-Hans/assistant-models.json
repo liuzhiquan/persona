@@ -17,6 +17,7 @@
   "name_capture_sort": "随手记归类",
   "name_timeline_importance": "时间轴重要轮次",
   "name_assistant_organize": "整理对话",
+  "name_overview_outline": "总览问题大纲",
   "name_owner_words_triage": "把你的话归到任务",
   "name_owner_words_progress": "告诉你各件事的进展",
   "name_owner_words_progress_read": "为进展卡片读 Agent 的工作",
@@ -63,6 +64,7 @@
   "desc_capture_sort": "把你随手记下的内容归到某个空间，并标上类别，一次简短的调用完成。",
   "desc_timeline_importance": "判断对话中哪些轮次定下了方向或得出了结论，用于时间轴高亮。只在打开「时间轴重要轮次」时运行。",
   "desc_assistant_organize": "你选「整理对话」时，按标题给最近的 Persona 对话分组。只发送对话标题。",
+  "desc_overview_outline": "主对话或某个方向的对话每轮结束后，把其中已有结论的问题归入该方向在总览上的大纲，每个方向最多两分钟一次。你手动加入或改过的条目不会被改动。关闭后，大纲保留已有内容。",
   "desc_owner_words_triage": "任务工作台打开时，每隔几分钟把你对 Persona 和各个 Agent 说的话归到你的任务里。",
   "desc_owner_words_progress": "你离开一阵回来、或者问进展时，读各个 Agent 怎么处理了你的话，在主对话顶部放一张卡片。",
   "desc_owner_words_progress_read": "为进展卡片读一件任务的 Agent 对话，几件同时读；中档模型就够了。",
@@ -276,5 +278,9 @@
   "switch_balanced_profile_name": "平衡使用",
   "switch_balanced_profile_desc": "由「切换全部模型」自动创建，按剩余额度在所选来源间均衡分流。",
   "err_cannot_disable": "这项用途不能单独关闭",
-  "err_disabled_type": "disabled 必须是 true、false 或 null"
+  "err_disabled_type": "disabled 必须是 true、false 或 null",
+  "name_schedule_default": "定时跟进与例行任务",
+  "name_health_workout": "运动后分析",
+  "desc_schedule_default": "在独立对话中运行且未指定模型的定时跟进与例行任务所用的模型；回到原对话的跟进会沿用原对话的模型。设置前跟随主对话；修改它不会影响主对话。",
+  "desc_health_workout": "运动结束后自动分析所用的模型。设置前跟随主对话；修改它不会影响主对话。"
 }

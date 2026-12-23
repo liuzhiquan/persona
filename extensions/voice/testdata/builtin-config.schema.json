@@ -1,111 +1,15 @@
 {
-  "type": "object",
   "properties": {
-    "url": {
-      "type": "string",
-      "title": "Service address",
-      "description": "A GPT-Live-compatible session address, wss://\u003chost\u003e/v1/live; use ws:// only on a trusted LAN because the key is sent in plain text.",
-      "pattern": "^wss?://[^/?#\\s]+"
-    },
-    "name": {
-      "type": "string",
-      "title": "Name",
-      "description": "Shown after the model name when several services are configured.",
-      "default": "GPT-Live"
-    },
-    "dialect": {
-      "type": "string",
-      "title": "Protocol",
-      "oneOf": [
-        {
-          "const": "live",
-          "title": "GPT-Live"
-        },
-        {
-          "const": "codex",
-          "title": "Codex (gpt-live-1-codex)"
-        },
-        {
-          "const": "realtime",
-          "title": "OpenAI Realtime (gpt-realtime)"
-        }
-      ],
-      "default": "live"
-    },
-    "models": {
-      "type": "array",
-      "title": "Models",
-      "description": "Leave empty to read the model list from the service itself.",
-      "items": {
-        "type": "string",
-        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
-      },
-      "uniqueItems": true
-    },
-    "default_model": {
-      "type": "string",
-      "title": "Default model",
-      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
-    },
-    "input_rate": {
-      "type": "integer",
-      "title": "Microphone sample rate",
-      "description": "When empty, GPT-Live uses 16000 and Codex uses 24000.",
-      "enum": [
-        16000,
-        24000
-      ]
-    },
-    "owner": {
-      "type": "string",
-      "title": "How the voice addresses you"
-    },
-    "notes": {
-      "type": "string",
-      "title": "Extra instructions for the voice assistant"
+    "archive_dir": {
+      "description": "A directory on that computer starting with ~/ or an absolute path; empty defaults to ~/PersonaCalls.",
+      "pattern": "^(~/|/)",
+      "title": "Archive directory",
+      "type": "string"
     },
     "archive_machine": {
-      "type": "string",
+      "description": "Pick a computer: after each call hangs up, both sides' words are written in order with timestamps into one Markdown file on that computer; the Persona server does not store them. Leave unset to keep no archive.",
       "format": "machine",
       "title": "Archive calls to which computer",
-      "description": "Pick a computer: after each call hangs up, both sides' words are written in order with timestamps into one Markdown file on that computer; the Persona server does not store them. Leave unset to keep no archive."
-    },
-    "archive_dir": {
-      "type": "string",
-      "title": "Archive directory",
-      "description": "A directory on that computer starting with ~/ or an absolute path; empty defaults to ~/PersonaCalls.",
-      "pattern": "^(~/|/)"
-    },
-    "tts_url": {
-      "description": "Optional OpenAI-compatible streaming TTS address (http:// or https://, base URL or full …/v1/audio/speech). Leave empty to use the realtime service's own voice",
-      "pattern": "^https?://[^/?#@\\s]+(/[^?#\\s]*)?$",
-      "title": "TTS Endpoint",
-      "type": "string"
-    },
-    "tts_model": {
-      "description": "Model name sent to the TTS endpoint; leave empty to send \"default\"",
-      "maxLength": 128,
-      "pattern": "^\\S+$",
-      "title": "TTS Model",
-      "type": "string"
-    },
-    "tts_default_voice": {
-      "description": "Fallback voice ID used when the app picks none or picks one the TTS endpoint does not list",
-      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$",
-      "title": "TTS Default Voice",
-      "type": "string"
-    },
-    "tts_sample_rate": {
-      "description": "Optional fallback PCM sample rate in Hz (8000–48000) when the TTS endpoint sends no rate header",
-      "maximum": 48000,
-      "minimum": 8000,
-      "title": "TTS Sample Rate",
-      "type": "integer"
-    },
-    "avatar_url": {
-      "description": "Optional talking-head avatar service (http:// or https://) that speaks the replies with a face on the call page. Leave empty for voice only",
-      "pattern": "^https?://[^/?#@\\s]+(/[^?#\\s]*)?$",
-      "title": "Avatar service",
       "type": "string"
     },
     "avatar_dialect": {
@@ -126,17 +30,173 @@
       "title": "Avatar ID",
       "type": "string"
     },
+    "avatar_listen": {
+      "default": false,
+      "description": "While the avatar is on screen, a second session of the same service listens to you and makes the avatar react (a nod, a smile) right after you finish speaking, before the reply starts. It is billed by connected time, about 70% more per call. Off by default, and it only starts for a model listed below.",
+      "title": "Avatar listening reactions",
+      "type": "boolean"
+    },
+    "avatar_listen_models": {
+      "description": "The models verified to listen silently, as model or service/model. Listening reactions start only on calls that use one of them.",
+      "items": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,159}$",
+        "type": "string"
+      },
+      "maxItems": 16,
+      "title": "Models for listening reactions",
+      "type": "array",
+      "uniqueItems": true
+    },
     "avatar_room_url": {
       "description": "The LiveKit server where calls meet the avatar (ws:// or wss://). A cloud avatar service must be able to reach it",
       "pattern": "^wss?://[^/?#@\\s]+(/[^?#\\s]*)?$",
       "title": "LiveKit server",
       "type": "string"
     },
+    "avatar_url": {
+      "description": "Optional talking-head avatar service (http:// or https://) that speaks the replies with a face on the call page. Leave empty for voice only",
+      "pattern": "^https?://[^/?#@\\s]+(/[^?#\\s]*)?$",
+      "title": "Avatar service",
+      "type": "string"
+    },
     "avatar_video": {
-      "description": "Longest side and frame rate asked of the service, such as 720@25 (the default)",
-      "pattern": "^[0-9]{3,4}@[0-9]{1,2}$",
+      "description": "Video size and frame rate asked of the service: the longest side, such as 720@25 (the default), or width x height in multiples of 16, such as 448x768@25",
+      "pattern": "^[0-9]{3,4}(x[0-9]{3,4})?@[0-9]{1,2}$",
       "title": "Avatar video",
       "type": "string"
+    },
+    "default_model": {
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$",
+      "title": "Default model",
+      "type": "string"
+    },
+    "dialect": {
+      "default": "live",
+      "oneOf": [
+        {
+          "const": "live",
+          "title": "GPT-Live"
+        },
+        {
+          "const": "codex",
+          "title": "Codex (gpt-live-1-codex)"
+        },
+        {
+          "const": "realtime",
+          "title": "OpenAI Realtime (gpt-realtime)"
+        },
+        {
+          "const": "pipeline",
+          "title": "OpenAI-compatible Pipeline (STT + Chat LLM + TTS)"
+        }
+      ],
+      "title": "Protocol",
+      "type": "string"
+    },
+    "input_rate": {
+      "description": "When empty, GPT-Live uses 16000 and Codex uses 24000.",
+      "enum": [
+        16000,
+        24000
+      ],
+      "title": "Microphone sample rate",
+      "type": "integer"
+    },
+    "models": {
+      "description": "Leave empty to read the model list from the service itself.",
+      "items": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$",
+        "type": "string"
+      },
+      "title": "Models",
+      "type": "array",
+      "uniqueItems": true
+    },
+    "name": {
+      "default": "GPT-Live",
+      "description": "Shown after the model name when several services are configured.",
+      "title": "Name",
+      "type": "string"
+    },
+    "notes": {
+      "title": "Extra instructions for the voice assistant",
+      "type": "string"
+    },
+    "owner": {
+      "title": "How the voice addresses you",
+      "type": "string"
+    },
+    "stt_format": {
+      "description": "Format of the speech-to-text endpoint; choose deepseek for DeepSeek",
+      "enum": [
+        "openai",
+        "deepseek"
+      ],
+      "section": "advanced",
+      "title": "STT API format",
+      "type": "string"
+    },
+    "stt_model": {
+      "description": "Model name sent to the STT endpoint; leave empty to send \"whisper-1\"",
+      "maxLength": 128,
+      "pattern": "^\\S+$",
+      "title": "STT Model",
+      "type": "string"
+    },
+    "stt_url": {
+      "description": "OpenAI-compatible speech-to-text address for the pipeline protocol (http:// or https://, base URL or full …/v1/audio/transcriptions)",
+      "pattern": "^https?://[^/?#@\\s]+(/[^?#\\s]*)?$",
+      "title": "STT Endpoint",
+      "type": "string"
+    },
+    "tts_default_voice": {
+      "description": "Fallback voice ID used when the app picks none or picks one the TTS endpoint does not list",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$",
+      "title": "TTS Default Voice",
+      "type": "string"
+    },
+    "tts_format": {
+      "description": "Format of the speech-synthesis endpoint; choose deepseek for DeepSeek",
+      "enum": [
+        "openai",
+        "deepseek"
+      ],
+      "section": "advanced",
+      "title": "TTS API format",
+      "type": "string"
+    },
+    "tts_model": {
+      "description": "Model name sent to the TTS endpoint; leave empty to send \"default\"",
+      "maxLength": 128,
+      "pattern": "^\\S+$",
+      "title": "TTS Model",
+      "type": "string"
+    },
+    "tts_sample_rate": {
+      "description": "Optional fallback PCM sample rate in Hz (8000–48000) when the TTS endpoint sends no rate header",
+      "maximum": 48000,
+      "minimum": 8000,
+      "title": "TTS Sample Rate",
+      "type": "integer"
+    },
+    "tts_send_language": {
+      "default": true,
+      "description": "When on (default), external TTS requests include an optional reply language hint (such as ja or zh) so kanji-only phrases use the right pronunciation. Turn off if your TTS endpoint rejects the language field; applies only when a TTS Endpoint is set",
+      "title": "Send Reply Language to TTS",
+      "type": "boolean"
+    },
+    "tts_url": {
+      "description": "Optional OpenAI-compatible streaming TTS address (http:// or https://, base URL or full …/v1/audio/speech). Leave empty to use the realtime service's own voice",
+      "pattern": "^https?://[^/?#@\\s]+(/[^?#\\s]*)?$",
+      "title": "TTS Endpoint",
+      "type": "string"
+    },
+    "url": {
+      "description": "Session or chat API address: wss://<host>/v1/live (or ws:// on a trusted LAN) for realtime protocols, or http(s)://<host>/v1 for the STT + Chat LLM + TTS pipeline.",
+      "pattern": "^(?:wss?|https?)://[^/?#\\s]+",
+      "title": "Service address",
+      "type": "string"
     }
-  }
+  },
+  "type": "object"
 }

@@ -11,8 +11,9 @@ import {
 } from "../sidebar-placements";
 import { messageMorePlacementBinding } from "../chat/message-footer-placements";
 import { tasksDetailToolbarPlacementBinding } from "../tasks/tasks-detail-toolbar-placements";
+import { agentsLaunchBarPlacementBinding } from "../agents/agents-launch-bar-placements";
 import { WORKBENCH_REGIONS } from "./interface-layout-catalog";
-import { buildAdoptAndReorderOps, resolveWorkbenchRegion } from "./interface-layout-model";
+import { buildAdoptAndReorderOps, buildLimitOps, resolveWorkbenchRegion } from "./interface-layout-model";
 import { reorderableOrderOf } from "./layout-workbench/projection";
 
 function resolve(regionId: string, live: string[]) {
@@ -33,6 +34,38 @@ function resolve(regionId: string, live: string[]) {
   const resolved = resolveWorkbenchRegion(region, snapshot, scope, "regular");
   return { snapshot, resolved, ids: resolved.items.map(({ item }) => item.id) };
 }
+
+describe("limit writes", () => {
+  it("bootstraps an untouched new region once, but keeps existing regions and clear-to-unlimited single-leaf", () => {
+    const regionId = "core/message.footer";
+    const { snapshot, resolved } = resolve(regionId, []);
+    const ops = buildLimitOps(snapshot, resolved, 2, uIPlacementScope("web:regular"));
+    expect(ops[0]).toMatchObject({ op: "adopt_recommendation" });
+    // The test recommendation already matches the displayed visibility, so no redundant writes.
+    expect(ops.filter((op) => op.op === "set_visibility")).toHaveLength(0);
+    expect(ops.at(-1)).toEqual({
+      op: "set_limit", target: { region_id: uIPlacementRegionID(regionId) }, limit: 2,
+    });
+
+    // A second write on the now-live region never re-adopts.
+    const live = resolveWorkbenchRegion(
+      WORKBENCH_REGIONS.find(({ id }) => id === regionId)!,
+      snapshot, uIPlacementScope("web:regular"), "regular",
+    );
+    const afterFirst = { ...live, limit: 2, items: live.items.map((row) => ({ ...row, source: "live" as const })) };
+    expect(buildLimitOps(snapshot, afterFirst, 3, uIPlacementScope("web:regular"))).toEqual([
+      { op: "set_limit", target: { region_id: uIPlacementRegionID(regionId) }, limit: 3 },
+    ]);
+    expect(buildLimitOps(snapshot, afterFirst, "unlimited", uIPlacementScope("web:regular"))).toEqual([
+      { op: "clear_override", target: { region_id: uIPlacementRegionID(regionId) }, leaf: "limit" },
+    ]);
+
+    const existing = resolve(SIDEBAR_CONVERSATIONS_REGION, []);
+    expect(buildLimitOps(existing.snapshot, existing.resolved, 3, uIPlacementScope("web:regular"))).toEqual([
+      { op: "set_limit", target: { region_id: uIPlacementRegionID(SIDEBAR_CONVERSATIONS_REGION) }, limit: 3 },
+    ]);
+  });
+});
 
 describe("workbench catalog order", () => {
   it("anchors ordinary unadopted and protected entries through a local move", () => {
@@ -118,5 +151,14 @@ describe("released action bindings in Interface layout", () => {
       { op: "adopt_recommendation", confirmed: [{ target: { id: tool } }] },
       { op: "set_visibility", target: { id: tool }, visibility: "more" },
     ]);
+  });
+
+  it("exposes core/agents.launch-bar in WORKBENCH_REGIONS aligned with agentsLaunchBarPlacementBinding", () => {
+    const region = WORKBENCH_REGIONS.find((r) => r.id === agentsLaunchBarPlacementBinding.region);
+    expect(region).toBeDefined();
+    expect(region?.scene).toBe("agents");
+    expect(region?.clients).toEqual(["web"]);
+    const catalogDefaults = Object.fromEntries(region!.items.map((item) => [item.id, item.defaultVisibility]));
+    expect(catalogDefaults).toEqual(agentsLaunchBarPlacementBinding.entries);
   });
 });

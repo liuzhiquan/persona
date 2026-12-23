@@ -41,3 +41,15 @@ func TestOverviewOutlineExtractOptionalParts(t *testing.T) {
 		t.Fatalf("main-conversation prompt = %s", got)
 	}
 }
+
+func TestOverviewOutlineExtractMergesGlobalAndDirectionRules(t *testing.T) {
+	got := RenderOverviewOutlineExtract(OverviewOutlineExtract{Language: "en", Direction: "Example direction",
+		GlobalInstructions: " Name the service first. ", CustomInstructions: "Group by release.", RequireExplicitSubject: true})
+	global, own := strings.Index(got, "rules for every outline"), strings.Index(got, "own rules for this outline")
+	if global < 0 || own < global || !strings.Contains(got, "Name the service first.\n") || !strings.Contains(got, "Group by release.") {
+		t.Fatalf("global rules must come before the direction's own:\n%s", got)
+	}
+	if strings.Contains(RenderOverviewOutlineExtract(OverviewOutlineExtract{Language: "en", CustomInstructions: "x"}), "every outline") {
+		t.Fatal("no global rules: no global section")
+	}
+}

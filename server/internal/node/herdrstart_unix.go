@@ -6,11 +6,11 @@ import (
 	"context"
 	"sync"
 
-	"github.com/nwverse/persona/server/internal/agentexec/termhost/herdr"
+	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/herdr"
 )
 
 // The systemd unit parsing/launch, detached process/log opening, flock and
-// account-shell resolution moved to agentexec/termhost/herdr/launcher_unix.go.
+// account-shell resolution moved to node/agentexec/termhost/herdr/launcher_unix.go.
 // These thin seams keep the node's historical names, the replaceable test ops
 // and the shell variables other node files resolve through.
 

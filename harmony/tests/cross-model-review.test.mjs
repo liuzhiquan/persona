@@ -1380,17 +1380,22 @@ test('UI components satisfy ArkTS strict typing, anti-rubber-stamp, role gating,
   assert.equal(coreTasksSrc.includes('!isTerminalCoreTaskPhase(d.task.phase) && supportsSecondOpinion'), true);
   assert.equal(/JSON\.stringify/.test(coreTasksSrc), false, 'CoreTasksView must keep zero JSON.stringify invariant');
 
-  // 7. All referenced tr('session_review_*'|'auto_review_*'|'second_opinion_*') keys exist in cross_model_review.json
-  const baseCatalog = JSON.parse(
-    readFileSync(new URL('../entry/src/main/resources/base/element/cross_model_review.json', import.meta.url), 'utf8')
-  );
-  const keySet = new Set(baseCatalog.string.map((entry) => entry.name));
+  // 7. Harmony merges strings from every element catalog, including locale plurals.
   const combinedUi = [panelSrc, menuSrc, menuStateSrc, interactionFormSrc, todoFormSrc, assistantCardsSrc, todoPageSrc, coreTasksSrc, conversationSrc, indexSrc].join('\n');
   const referencedKeys = combinedUi.match(/['"]((?:session_review|auto_review|second_opinion)_[a-z0-9_]+)['"]/g) || [];
   assert.ok(referencedKeys.length > 20);
-  for (const quoted of referencedKeys) {
-    const key = quoted.slice(1, -1);
-    assert.equal(keySet.has(key), true, `missing localization key referenced in UI: ${key}`);
+  for (const locale of ['base', 'en_US', 'zh_CN', 'ja_JP']) {
+    const dir = new URL(`../entry/src/main/resources/${locale}/element/`, import.meta.url);
+    const keySet = new Set();
+    for (const file of readdirSync(dir)) {
+      if (!file.endsWith('.json')) continue;
+      const catalog = JSON.parse(readFileSync(new URL(file, dir), 'utf8'));
+      for (const entry of catalog.string ?? []) keySet.add(entry.name);
+    }
+    for (const quoted of referencedKeys) {
+      const key = quoted.slice(1, -1);
+      assert.ok(keySet.has(key), `${locale} missing localization key referenced in UI: ${key}`);
+    }
   }
 
   // 8. English-only comments in newly authored TS/ETS files

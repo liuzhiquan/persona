@@ -58,6 +58,7 @@ func TestDeviceControlUnifiedEscalationChainOverBus(t *testing.T) {
 
 	h := newTestHub(t)
 	h.bus.idents = &memIdents{}
+	ringConnect(t, h, "phone", "ws_notify")
 	srv := httptest.NewServer(h.routes())
 	t.Cleanup(srv.Close)
 

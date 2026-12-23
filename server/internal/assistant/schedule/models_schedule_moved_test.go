@@ -125,8 +125,8 @@ func TestATaskCanOverrideMainChatAndOtherTasksFollowIt(t *testing.T) {
 		t.Fatalf("the dormant record came back: %+v %v", b, err)
 	}
 	p := purposeOfSM(t, s, "task.job")
-	if p.CategoryID != "assistant" || p.Parent != "assistant" || p.Revision != 0 || p.Override != (assistantwire.ModelBinding{}) ||
-		p.InheritedFrom != models.PurposeName(i18n.ZhHans, "assistant") || len(p.Fields) == 0 || !slices.Contains(p.ProviderIDs, "launcher.cheap") ||
+	if p.CategoryID != "assistant" || p.Parent != models.PurposeScheduleDefault || p.Revision != 0 || p.Override != (assistantwire.ModelBinding{}) ||
+		p.InheritedFrom != models.PurposeName(i18n.ZhHans, models.PurposeScheduleDefault) || len(p.Fields) == 0 || !slices.Contains(p.ProviderIDs, "launcher.cheap") ||
 		p.Effective != main || p.MachineID != "server" {
 		t.Fatalf("task purpose: %+v", p)
 	}
@@ -333,13 +333,13 @@ func TestTaskBaselineUsesOnlyConfiguredRemoteFallback(t *testing.T) {
 	f.setLauncherRecoverySM(map[string]assistantwire.LauncherRecovery{
 		"remote": {WaitSeconds: 1},
 	})
-	if got, err := s.TaskModelBaseline(context.Background(), "remote"); err != nil || got.Provider != "launcher.main" {
+	if got, err := s.TaskModelBaseline(context.Background(), "", "remote"); err != nil || got.Provider != "launcher.main" {
 		t.Fatalf("unconfigured remote fallback: %+v, err %v", got, err)
 	}
 	f.setLauncherRecoverySM(map[string]assistantwire.LauncherRecovery{
 		"remote": {WaitSeconds: 1, Fallbacks: map[string][]string{"main": {"remote"}}},
 	})
-	if got, err := s.TaskModelBaseline(context.Background(), "remote"); err != nil || got.Provider != "launcher.remote" {
+	if got, err := s.TaskModelBaseline(context.Background(), "", "remote"); err != nil || got.Provider != "launcher.remote" {
 		t.Fatalf("configured remote fallback: %+v, err %v", got, err)
 	}
 	refreshes := 0
@@ -372,7 +372,7 @@ func TestTaskBaselineWaitsForRemoteLauncherRecovery(t *testing.T) {
 	}
 	done := make(chan result, 1)
 	go func() {
-		binding, err := s.TaskModelBaseline(context.Background(), "remote")
+		binding, err := s.TaskModelBaseline(context.Background(), "", "remote")
 		done <- result{binding: binding, err: err}
 	}()
 	waitForBusyCondition(t, 30*time.Second, "a fresh remote launcher read", func() bool {

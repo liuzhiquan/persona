@@ -115,6 +115,8 @@ export const CODE_TASKS_CONTRACTS_UNAVAILABLE = "tasks_contracts_unavailable";
 export const CODE_TASK_REVISION_UNAVAILABLE = "task_revision_unavailable";
 /** The hub would not pass a search on: a manager it would ask does not search (#25604). */
 export const CODE_TASK_SEARCH_UNAVAILABLE = "task_search_unavailable";
+/** The hub refused a conversation-scoped list because a manager it asked cannot filter (#34745). */
+export const CODE_TASK_CONVERSATION_UNAVAILABLE = "task_conversation_filter_unavailable";
 export const CODE_ASSISTANT_OFFLINE = "assistant_offline";
 
 export type TaskLinkRole = "delivery" | "reference" | "context";
@@ -377,7 +379,7 @@ export interface TaskStartFailure {
 }
 
 /** Full detail row returned inside GET /api/v1/tasks/{id} (`taskDetails.task`). */
-export interface TaskDetailRow extends Omit<TaskSummary, "done_at" | "cancelled_at"> {
+export interface TaskDetailRow extends Omit<TaskSummary, "done_at" | "cancelled_at" | "seen_at"> {
   notes: string;
   created_at: string;
   origin?: string;

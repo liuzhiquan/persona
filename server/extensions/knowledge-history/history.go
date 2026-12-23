@@ -76,6 +76,8 @@ type historyDriver struct {
 	info        history.ArchiveSource
 	remotePacer *historyPacer // governs history_anchors, archive_media, and all non-local archive.history calls
 	localPacer  *historyPacer // governs local sources and certified local pages
+	// backoffResetVersion is the last explicit normal-resume request observed from status.json for this source.
+	backoffResetVersion uint64
 	// localPaceUsed tracks whether localPacer was restored or used, so non-local runs omit local_pace from status.json.
 	localPaceUsed bool
 	lastStepLocal bool

@@ -31,6 +31,8 @@ function formatLeafValue(leaf: CopyDiffItem["leaf"], value: string | undefined, 
     }
   }
   if (leaf === "slot") {
+    if (value === "in-composer-left") return t("settings-ui-layout.dest_in_composer_left");
+    if (value === "in-composer-right") return t("settings-ui-layout.dest_in_composer_right");
     if (value === "in-composer") return t("settings-ui-layout.dest_in_composer");
     if (value === "bottom-bar") return t("settings-ui-layout.dest_bottom_bar");
   }

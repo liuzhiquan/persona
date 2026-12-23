@@ -15,6 +15,18 @@ func CloseBusy(s proto.Session) bool {
 	return ArchiveBusy(s) || s.Status == proto.StatusBlocked || s.State == proto.StateNeedsYou || s.Loop != nil || len(s.Queued) > 0 || len(s.Ports) > 0
 }
 
+// BusyRefusalKey names the i18n message for an archive/close operation refused because the session is busy. A blocked
+// state does not establish that a permission is being requested.
+func BusyRefusalKey(row proto.Session, closing bool) string {
+	if row.Status == proto.StatusBlocked || row.State == proto.StateNeedsYou || row.PendingInteractions > 0 {
+		return "waiting_recovery"
+	}
+	if closing && !ArchiveBusy(row) {
+		return "close_only_busy"
+	}
+	return "running"
+}
+
 // IsUnknownNodeMethod reports whether err is a node's "unknown method" refusal for method (or any method when method is
 // empty): an old node that does not know session.retire / session.retire_guarded / session.close.
 func IsUnknownNodeMethod(err error, method string) bool {

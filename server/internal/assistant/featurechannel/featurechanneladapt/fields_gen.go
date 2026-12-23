@@ -52,6 +52,7 @@ func deviceFeatures() []featurechannel.Feature {
 		featurechannel.FeatureSideWorkspace(),
 		featurechannel.FeatureSelectionMenu(),
 		featurechannel.FeatureSessionInsights(),
+		featurechannel.FeatureStagedNewAgent(),
 		featurechannel.FeatureHealthWorkspace(),
 		featurechannel.FeatureHealthDashboard(),
 		featurechannel.FeatureTerminalNativeVT(),

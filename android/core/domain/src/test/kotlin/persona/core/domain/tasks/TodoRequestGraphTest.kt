@@ -25,8 +25,6 @@ import persona.core.contracts.TaskPlan
 import persona.core.contracts.Todo
 import persona.core.contracts.TodoAgent
 import persona.core.contracts.TodoAsk
-import persona.core.contracts.TodoCausalTraceEvent
-import persona.core.contracts.TodoCausalTraceResponse
 import persona.core.contracts.TodoImage
 import persona.core.contracts.TodoImageUpload
 import persona.core.contracts.api.ConnectionState
@@ -210,14 +208,6 @@ class TodoRequestGraphTest {
                 captured += "img:$todoId:$imageId:$manager"
                 return png
             }
-            override suspend fun todoCausalTrace(todoId: String, manager: String?): TodoCausalTraceResponse {
-                captured += "trace:$todoId:$manager"
-                return TodoCausalTraceResponse(
-                    todoId = todoId,
-                    events = listOf(TodoCausalTraceEvent(id = "e1", category = "lifecycle", summary = "Created")),
-                    count = 1,
-                )
-            }
             override suspend fun feed(conversation: String, since: String?) = FeedResponse(emptyList(), emptyMap())
             override suspend fun startPlan(id: String, remember: Boolean): TaskPlan = error("unused")
             override suspend fun dismissPlan(id: String): TaskPlan = error("unused")
@@ -244,10 +234,8 @@ class TodoRequestGraphTest {
         )
         assertEquals("t-new", created.id)
         assertArrayEquals(png, store.todoImageBytes("t-new", "img-1", "mgr-a"))
-        val trace = store.causalTrace("t-new", "mgr-a")!!
-        assertEquals(1, trace.events.size)
         assertEquals(
-            listOf("create:With photo:1:op-1", "img:t-new:img-1:mgr-a", "trace:t-new:mgr-a"),
+            listOf("create:With photo:1:op-1", "img:t-new:img-1:mgr-a"),
             captured,
         )
     }

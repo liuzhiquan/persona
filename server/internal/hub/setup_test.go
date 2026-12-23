@@ -961,7 +961,7 @@ func TestAdminFirstSetupCodeFromTheLAN(t *testing.T) {
 	if code, out, _ := lan.do("POST", "/api/v1/admin/setup", `{"password":"a good password"}`); code != 403 || out["code"] != "setup_code_required" {
 		t.Fatalf("no code: %d %v", code, out)
 	}
-	setup, _ := h.newSetupCode()
+	setup, _ := h.adminCore().NewSetupCode()
 	if code, st, _ := lan.do("POST", "/api/v1/admin/setup", `{"password":"a good password","setup_code":"`+setup+`"}`); code != 200 || st["logged_in"] != true {
 		t.Fatalf("with the code: %d %v", code, st)
 	}

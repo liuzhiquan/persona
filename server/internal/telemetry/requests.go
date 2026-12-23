@@ -16,9 +16,13 @@ import (
 // A request the hub serves can continue the trace its caller started (a web page's operation, docs/server/server.md
 // "Operations"): the hub hands over the W3C traceparent header of a request from one of the user's own full devices
 // only, and Request takes it only when it is one well-formed version-00 header and that device has not used up
-// requestsMost in the minute. The trace is only sent on: nothing logs it or decides anything by it, and nothing the
-// server sends out carries it (no propagator is set, so a model's, a connector's or an extension's request gets none).
-const requestsMost = 120
+// requestsMost in the minute; what is over is counted (metricRequestsOver). The trace is only sent on: nothing logs it
+// or decides anything by it, and nothing the server sends out carries it (no propagator is set, so a model's, a
+// connector's or an extension's request gets none).
+//
+// requestsMost is there for a page that loops, not to thin out what a person does: a device in active use has sent 549
+// requests in its busiest minute (#39099), and a trace that stops part way through a minute reads as a hub that hung.
+const requestsMost = 1000
 
 // requestBudget counts each device's traced requests in the current minute of the clock.
 type requestBudget struct {
@@ -51,7 +55,13 @@ func Request(r *http.Request, device, route string) (*http.Request, func(status 
 		return r, untraced
 	}
 	parent, ok := remoteParent(r.Header.Values("traceparent"))
-	if !ok || !run.requests.take(device, time.Now()) {
+	if !ok {
+		return r, untraced
+	}
+	if !run.requests.take(device, time.Now()) {
+		if in := run.inst; in != nil && parent.IsSampled() { // one its page did not sample would leave no span anyway
+			in.requestsOver.Add(r.Context(), 1)
+		}
 		return r, untraced
 	}
 	route = strings.TrimPrefix(route, r.Method+" ")

@@ -12,10 +12,10 @@ import (
 
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
+	"github.com/nwverse/persona/server/internal/node/sessionexec"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
-	"github.com/nwverse/persona/server/internal/sessionexec"
 	"github.com/nwverse/persona/server/internal/transcript"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
@@ -68,9 +68,7 @@ func (n *Node) readReason(id, missing string) string {
 	return proto.NotFoundUnknownSession
 }
 
-// sessionStopCheck runs only on an explicit native session.info probe. A
-// transcript (including a compressed archive) or retained launch identifies
-// the session. Neither its age nor an old stop cause proves current absence.
+// sessionStopCheck runs only on an explicit native session.info probe. A transcript or retained launch identifies the session.
 func (n *Node) sessionStopCheck(ctx context.Context, id string) (devicewire.SessionStopCheck, error) {
 	out := devicewire.SessionStopCheck{SessionID: wireids.SessionID(id)}
 	if n.state == nil || n.codices == nil || n.hosts == nil {
@@ -79,9 +77,6 @@ func (n *Node) sessionStopCheck(ctx context.Context, id string) (devicewire.Sess
 	var history *proto.Session
 	var missing bool
 	if !n.execution().ObserveIdle(ctx, id, func(ctx context.Context) bool {
-		if !n.stopInventoryClear(ctx, id) {
-			return false
-		}
 		st, saved := n.state.get(id)
 		path := n.transcriptPath(id)
 		src, registered := n.codexSource(id)
@@ -99,12 +94,16 @@ func (n *Node) sessionStopCheck(ctx context.Context, id string) (devicewire.Sess
 		} else if _, codex := n.codexArgv(st.Launcher); !missing && (st.StartedAt.IsZero() || !codex) {
 			return false
 		}
+		archived := path != "" && codexPathArchived(src.home, path, nil)
+		if !n.stopInventoryClear(ctx, id, archived) {
+			return false
+		}
 		if n.refreshHostInventory(ctx, true) != nil || !n.codexThreadUnheld(ctx, id, src) {
 			return false
 		}
 		history = nodekit.StoppedHistory(id, path, st.StopCause, st.IsSubagent)
 		now, ok := n.state.get(id)
-		return saved == ok && now.StartedAt.Equal(st.StartedAt) && now.StopCauseAt == st.StopCauseAt && n.stopInventoryClear(ctx, id)
+		return saved == ok && now.StartedAt.Equal(st.StartedAt) && now.StopCauseAt == st.StopCauseAt && n.stopInventoryClear(ctx, id, archived)
 	}) {
 		return out, nil
 	}
@@ -115,11 +114,11 @@ func (n *Node) sessionStopCheck(ctx context.Context, id string) (devicewire.Sess
 	return out, nil
 }
 
-// Recheck after the slow host, process and app-server reads. The displayed
-// session inventory alone omits both archives and some active writers.
-func (n *Node) stopInventoryClear(ctx context.Context, id string) bool {
+// Recheck after the slow host, process and app-server reads.
+func (n *Node) stopInventoryClear(ctx context.Context, id string, archived bool) bool {
+	incomplete := n.sessionListIncomplete(nil, false)
 	if !n.recordsLoaded() || !n.canPublishSessionList() || n.sessionScope != nil ||
-		n.sessionListIncomplete(nil, false) || n.runtimes.hasPreHelloConn() ||
+		incomplete && !archived || n.runtimes.hasPreHelloConn() ||
 		n.isAssistantSession(id) || n.runtimeAssistant(id) || n.desktopSession(id) ||
 		n.restarting(id) || n.uncertainResumes.settling(id, time.Now()) || n.startingSession(id) ||
 		n.freshFork(id) || n.paneFromMetadata(id) != "" || n.resolveAlias(id) != id || n.codexBlocked(id) ||
@@ -140,11 +139,13 @@ func (n *Node) stopInventoryClear(ctx context.Context, id string) bool {
 	resuming := share.resumes[id] > 0
 	share.mu.Unlock()
 	probe, err := n.sessionsExists(ctx, devicewire.SessionsExistsParams{SessionID: wireids.SessionID(id)})
-	return !claiming && !resuming && err == nil && !probe.Exists
+	if err != nil {
+		return ctx.Err() == nil && archived && !claiming && !resuming
+	}
+	return !claiming && !resuming && !probe.Exists
 }
 
-// knownSession reports whether the node knows session id, which may have no transcript: a headless conversation, an
-// agent that is live, a Codex thread it registered, or a session Persona started (its record, kept 60 days).
+// knownSession reports whether the node knows session id, including headless, live, registered, and Persona sessions.
 func (n *Node) knownSession(id string) bool {
 	if n.isAssistantSession(id) {
 		return true
@@ -159,15 +160,14 @@ func (n *Node) knownSession(id string) bool {
 	return known
 }
 
-// startingSession reports whether a session without a transcript may not have written its first line yet, so a read
-// of its history answers an empty page rather than not_found: it runs (a live agent, an outside Claude process, an
-// assistant process, an external start under way, a thread a Codex app-server has loaded), waits
-// for its first message (a Codex waiting row too: its record names its pane until a thread takes it, also before a
+// startingSession reports whether a session without a transcript may not have written its first line yet, so a read of
+// its history answers an empty page rather than not_found: it runs (a live agent, an outside Claude process, an
+// assistant process, an external start under way, or a loaded Codex app-server); it waits for its first message (a
+// Codex waiting row too: its record names its pane until a thread takes it, also before a
 // host refresh lists it again after a reconnect), has a start in progress or one that failed within the time a failed
 // start stays listed (startFailedFor), or was started less than the start bound (startWait) ago: by its record, or by
 // a start that began since (startsBegun: a synchronous one, which a Resume always is, keeps the record's first time).
-// A read of any other session without one is not_found (readErr): what it had to read is gone, or it never got a
-// message (#11388, #11450).
+// Other sessions without one are not_found (readErr): the file is gone or no message arrived (#11388, #11450).
 func (n *Node) startingSession(id string) bool {
 	return n.startingSessionAfter(id, 0)
 }

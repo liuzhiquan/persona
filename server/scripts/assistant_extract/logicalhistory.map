@@ -30,10 +30,10 @@
 # - visibleSegments also for conversations_switch_fresh_segment_test.go, whose import of the component would add a
 #   root test line.
 #
-# What stays in the root, and why: the root tests of the branches and of logical history (conversation_branches_test.go,
-# logical_history_unit_test.go and the logical and history tests that read pages), since each builds a Service with
-# its hub, bus and node fakes; they reach the component through s.logicalHistory() and hooks.go. Each of them needs
-# root production code, so none moves.
+# What stayed in the root at this move, and why: the root tests of the branches and of logical history
+# (conversation_branches_test.go, logical_history_unit_test.go and the logical and history tests that read pages),
+# since each built a Service with its hub, bus and node fakes. A later test-ownership wave moved the page and navigation
+# suites beside the component; the branch and remaining Service integration tests stay at the root.
 
 # The Service members the component reaches through its Host, under the names it gives them.
 host canonicalMachine Canonical

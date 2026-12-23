@@ -17,6 +17,7 @@
   "name_capture_sort": "Quick capture sorting",
   "name_timeline_importance": "Timeline important turns",
   "name_assistant_organize": "Organize chats",
+  "name_overview_outline": "Overview question outline",
   "name_owner_words_triage": "Sorting your messages into tasks",
   "name_owner_words_progress": "Telling you how your matters went",
   "name_owner_words_progress_read": "Reading Agents’ work for the progress card",
@@ -63,6 +64,7 @@
   "desc_capture_sort": "Sorts what you jot down quickly into one of your spaces and tags its categories, in one short call.",
   "desc_timeline_importance": "Identifies turns that set direction or reach a conclusion for chat timeline highlights. Runs only while Timeline highlights is turned on.",
   "desc_assistant_organize": "Proposes groups for your recent Persona chats from their titles when you choose Organize chats. Only the titles are sent.",
+  "desc_overview_outline": "After a turn of the main chat or of a direction, files the questions it settled into that direction’s outline on the Overview, at most every two minutes. Items you added or edited are never changed. Switched off, the outline keeps what it has.",
   "desc_owner_words_triage": "Sorts what you said to Persona and your Agents into your tasks, every few minutes while Task Workspace is on.",
   "desc_owner_words_progress": "When you come back after a while, or ask how things are going, reads what your Agents did with your messages and keeps one card at the top of the main chat.",
   "desc_owner_words_progress_read": "Reads one task’s Agent conversations for the progress card, several at once; a mid-range model is enough.",
@@ -276,5 +278,9 @@
   "switch_balanced_profile_name": "Balanced",
   "switch_balanced_profile_desc": "Created by Switch all models to pace work across the selected sources.",
   "err_cannot_disable": "This use can't be switched off",
-  "err_disabled_type": "Disabled must be true, false or null"
+  "err_disabled_type": "Disabled must be true, false or null",
+  "name_schedule_default": "Scheduled follow-ups and routines",
+  "name_health_workout": "Post-workout analysis",
+  "desc_schedule_default": "The model for scheduled follow-ups and routines running in their own conversation without a model of their own; follow-ups returning to an existing conversation keep that conversation's model. Follows the main chat until you set one; changing it never touches the main chat.",
+  "desc_health_workout": "The model for the automatic analysis after a workout. Follows the main chat until you set one; changing it never touches the main chat."
 }

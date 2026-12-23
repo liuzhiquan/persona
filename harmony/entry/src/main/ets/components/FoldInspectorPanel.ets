@@ -919,14 +919,18 @@ export struct FoldInspectorPanel {
   }
 
   @Builder modelInfo(label: string, value: string) {
-    Column({ space: Tokens.spaceXs }) {
-      Text(label).fontSize(Tokens.typeSize('label', this.isCompactPane))
-        .minFontScale(Tokens.typeMinScale('label')).maxFontScale(Tokens.typeMaxScale('label'))
-        .fontColor(Colors.secondary)
-      Text(value).fontSize(Tokens.typeSize('label', this.isCompactPane)).fontFamily('monospace')
-        .minFontScale(Tokens.typeMinScale('label')).maxFontScale(Tokens.typeMaxScale('label'))
-        .wordBreak(WordBreak.BREAK_ALL).fontColor(Colors.ink)
-    }.alignItems(HorizontalAlign.Start).width('100%')
+    if (value.length <= (this.isCompactPane ? 14 : 20) && !/\s/.test(value)) {
+      this.metaRow(label, value, true)
+    } else {
+      Column({ space: Tokens.spaceXs }) {
+        Text(label).fontSize(Tokens.typeSize('label', this.isCompactPane))
+          .minFontScale(Tokens.typeMinScale('label')).maxFontScale(Tokens.typeMaxScale('label'))
+          .fontColor(Colors.secondary)
+        Text(value).fontSize(Tokens.typeSize('label', this.isCompactPane)).fontFamily('monospace')
+          .minFontScale(Tokens.typeMinScale('label')).maxFontScale(Tokens.typeMaxScale('label'))
+          .wordBreak(WordBreak.BREAK_ALL).fontColor(Colors.ink)
+      }.alignItems(HorizontalAlign.Start).width('100%')
+    }
   }
 
   @Builder metaRow(label: string, value: string, mono: boolean = false, startEllipsis: boolean = false) {

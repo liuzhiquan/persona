@@ -13,26 +13,6 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-func budgetEntries(prefix string, n, size int) []proto.AssistantEntry {
-	var out []proto.AssistantEntry
-	for i := range n {
-		out = append(out, proto.AssistantEntry{ID: proto.AssistantEntryID(prefix + strconv.Itoa(i)), Text: "qa alpha beta " + strings.Repeat("q", size-len("qa alpha beta "))})
-	}
-	return out
-}
-
-func budgetIDs(prefix string, from, to int) []string {
-	var out []string
-	for i := from; i < to; i++ {
-		out = append(out, prefix+strconv.Itoa(i))
-	}
-	return out
-}
-
-func knownGeneral(proto.AssistantEntry) infoUse { return infoUse{Known: true} }
-
-var standingMain = assembleFor{Role: memoryapp.RoleStanding, SpaceKnown: true}
-
 // The largest stated source budget reaches the assembler through merged sources and standingOnly;
 // one source's pages' own maximum is covered by memoryapp.TestMemoryExtensionBatchOfStandingBytes.
 func TestMemoryExtensionStandingBytesCarried(t *testing.T) {

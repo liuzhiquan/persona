@@ -622,9 +622,9 @@ func TestCoreTaskReadsScopeBeforeCountsAndPreserveImages(t *testing.T) {
 	}
 	task := decodeTodoWithImages(t, withImage.Body.Bytes())
 	var detail taskDetails
-	if err := json.Unmarshal(e.must(http.MethodGet, "/api/v1/tasks/"+task.ID, "").Body.Bytes(), &detail); err != nil ||
-		len(detail.Task.Images) != 1 || !strings.Contains(detail.Task.Images[0].URL, "/api/v1/tasks/") {
-		t.Fatalf("missing Core image link: %+v (%v)", detail.Task.Images, err)
+	if err := json.Unmarshal(e.must(http.MethodGet, "/api/v1/tasks/"+task.ID, "").Body.Bytes(), &detail); err != nil || len(task.Images) != 1 || !strings.HasPrefix(task.Images[0].URL, "/api/v1/tasks/") ||
+		len(detail.Task.Images) != 1 || !strings.HasPrefix(detail.Task.Images[0].URL, "/api/v1/tasks/") {
+		t.Fatalf("missing Core image link: created %+v, detail %+v (%v)", task.Images, detail.Task.Images, err)
 	}
 	for _, role := range []string{"", "answer"} {
 		old := e.doAs(role, http.MethodGet, "/api/v1/todos/"+task.ID+"/images/"+imageID, "")

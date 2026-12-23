@@ -172,7 +172,7 @@ the node's confirmation path for suspected outbound writes.
 | A-L04 | extensions/lark/larkauth/persist.go | RefreshToken, PersistToken, SealTokenPair | Detach in-flight rotated refresh-token exchange and persistence from parent cancellation with bounded timeouts and retries, and seal rotated token pairs. |
 | A-L04 | extensions/lark/larkauth/cli.go | CLIBrand, DecodeCLI | Select the profile cloud and interpret CLI login and refresh expiry. |
 | A-L04 | larkauth/larkauth.go | NewUserAuth, UserAuth.AuthorizeURL, Challenge | Build an authorization request with a proof challenge. |
-| A-L04 | larkauth/configure.go | UserAuth.ConfigureRedirect | Configure the app redirect on the selected cloud. |
+| A-L04 | larkauth/configure.go | UserAuth.ConfigureRedirect, UserAuth.GrantedUserScopes | Configure the app redirect on the selected cloud, and read the user scopes the app was granted. |
 | A-L04 | larkauth/device.go | UserAuth.DeviceBegin, UserAuth.DevicePoll | Begin and poll the same device authorization. |
 | A-L04 | larkauth/token.go | UserAuth.Exchange, UserAuth.Refresh | Exchange or refresh under the binding lock. Never share a rotating grant with the CLI. |
 | A-L04 | extmgr/larkcli_profile.go | larkCLIRecovery.clock, Manager.deferLarkCLIRecovery, Manager.requestLarkCLIRecovery | Allow one recovery at a time with a cooldown. |
@@ -265,7 +265,7 @@ the node's confirmation path for suspected outbound writes.
 | B-L06 | feishubot/conn.go | NewConn, Conn.State, Conn.Run | Run one connection and acknowledge each assembled callback. |
 | B-L06 | feishubot/register.go | NewRegistrar, Registrar.WithHost, Registrar.Begin, Registrar.BeginWith, Registrar.Poll | Register one app or add scopes to that app, then poll its ticket. |
 | B-L06 | feishubot/configure.go | Client.AutoConfigure, Client.ConfigureMeeting | Configure callbacks and meeting scopes for that app. |
-| B-L06 | feishubot/user_access.go | Client.WithConsole, Client.ConfigureUserAccess | Configure user scopes on the correct cloud. |
+| B-L06 | feishubot/user_access.go | Client.WithConsole, Client.ConfigureUserAccess, Client.GrantedUserScopes | Configure and read user scopes on the correct cloud. |
 | A-L06 | feishubot/frame.go | UnmarshalFrame | Keep the client entry point and alias the frame and header types. |
 | A-L06 | extensions/lark/botcodec/internal/wire/types.go | PayloadType.Valid | Identify known payload types without discarding future values. |
 | A-L06 | extensions/lark/botcodec/frame.go | Frame.Header, Frame.HeaderInt, Frame.Marshal, UnmarshalFrame | Preserve the frame bytes and header order, including unknown payload types. |

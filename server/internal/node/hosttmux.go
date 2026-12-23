@@ -1,11 +1,11 @@
 package node
 
 import (
-	"github.com/nwverse/persona/server/internal/agentexec/termhost"
+	"github.com/nwverse/persona/server/internal/node/agentexec/termhost"
 	"github.com/nwverse/persona/server/internal/tmux"
 )
 
-// The tmux terminal host lives in the execution domain (agentexec/termhost). These aliases and wrappers keep the
+// The tmux terminal host lives in the execution domain (node/agentexec/termhost). These aliases and wrappers keep the
 // node kernel's existing call sites and tests stable; the host carries no node state, so the delegation is direct.
 type tmuxHost = termhost.TmuxHost
 

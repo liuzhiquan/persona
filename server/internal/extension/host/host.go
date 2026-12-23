@@ -342,6 +342,23 @@ func (p *Proc) Stop() {
 	}
 }
 
+// StopIfGeneration stops the process run gen identifies. It reports false without cancelling a newer or uninitialized
+// run. The generation check and cancellation happen under p.mu, so a supervisor restart cannot slip between them.
+func (p *Proc) StopIfGeneration(gen uint64) bool {
+	p.mu.Lock()
+	if gen == 0 || !p.ready || p.sess == nil || p.generation != gen || p.cancel == nil {
+		p.mu.Unlock()
+		return false
+	}
+	p.cancel()
+	p.mu.Unlock()
+	<-p.done
+	if p.client != nil {
+		p.client.CloseIdleConnections()
+	}
+	return true
+}
+
 type invocationRunKey struct{}
 
 // InvocationRun identifies the trusted transport's exact process attempt, also

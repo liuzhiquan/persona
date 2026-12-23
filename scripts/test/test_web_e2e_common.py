@@ -89,6 +89,37 @@ class WebE2ECommonTests(unittest.TestCase):
         self.assertIn("dark", calls[1][1])
         self.assertEqual(calls[2], ("timeout", 10000))
 
+    def test_todo_item_path_follows_the_active_domain(self):
+        # Legacy hubs keep the merged item path.
+        with patch.object(web_e2e_common, "task_domain_active", return_value=False):
+            self.assertEqual(web_e2e_common.todo_item_path("hub", "tok", "todo_weather"),
+                             "/api/v1/todos/todo_weather")
+
+        calls = []
+
+        def fake_call(_hub, _token, method, path, body=None):
+            calls.append((method, path))
+            if path == "/api/v1/modules/personal-todos/items":
+                return {"items": [{"id": "todo_pt_rent"}]}
+            raise AssertionError(f"unexpected request {method} {path}")
+
+        with patch.object(web_e2e_common, "task_domain_active", return_value=True), \
+                patch.object(web_e2e_common, "call", side_effect=fake_call):
+            self.assertEqual(web_e2e_common.todo_item_path("hub", "tok", "todo_pt_rent"),
+                             "/api/v1/modules/personal-todos/items/todo_pt_rent")
+            self.assertEqual(web_e2e_common.todo_item_path("hub", "tok", "todo_weather"),
+                             "/api/v1/tasks/todo_weather")
+        self.assertTrue(all(path == "/api/v1/modules/personal-todos/items" for _, path in calls))
+
+    def test_todo_item_path_tolerates_an_absent_personal_module(self):
+        def missing_module(_hub, _token, _method, path, body=None):
+            raise OSError("404")
+
+        with patch.object(web_e2e_common, "task_domain_active", return_value=True), \
+                patch.object(web_e2e_common, "call", side_effect=missing_module):
+            self.assertEqual(web_e2e_common.todo_item_path("hub", "tok", "todo_nas"),
+                             "/api/v1/tasks/todo_nas")
+
 
 if __name__ == "__main__":
     unittest.main()

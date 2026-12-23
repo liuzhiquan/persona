@@ -8,6 +8,7 @@ import (
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/pushrefuse"
+	"slices"
 	"time"
 )
 
@@ -101,7 +102,7 @@ func (s *Service) startChannelRunForBinding(r *channel.Run, binding *threadBindi
 	})
 }
 func (c *channelsBook) foldChannelRun(r *channel.Run) ([]*channel.Run, []*channel.Run) {
-	return channelpace.FoldRuns(r, c.st.Runs, c.answering)
+	return channelpace.FoldRuns(r, c.st.Runs, c.mem.Answering)
 }
 func (c *channelsBook) detachFoldedChannelRuns(folded []*channel.Run) map[string]*chanLive {
 	gone := map[string]*chanLive{}
@@ -227,7 +228,7 @@ func (s *Service) runSteps(id string) []string {
 // channelPorts run-flow adapter: locks, the store assertion and the map payload stay root.
 func (p channelPorts) RunSlotsLocked() []*channel.Run     { return p.s.chans.st.Runs }
 func (p channelPorts) AnchorLocked() channelroute.Anchors { return p.s.chans.st.ChannelAnchor }
-func (p channelPorts) AnsweringLocked() map[string]bool   { return p.s.chans.answering }
+func (p channelPorts) Answering(id string) bool           { return p.s.chans.mem.Answering(id) }
 func (p channelPorts) NotifyMCPChanges()                  { p.s.mcpChanges.Notify() }
 func (p channelPorts) SaveForget(_ context.Context, id string, runs []*channel.Run, asks []*channel.Ask, anchors channelroute.Anchors) error {
 	c := &p.s.chans
@@ -248,7 +249,7 @@ func (p channelPorts) SaveForget(_ context.Context, id string, runs []*channel.R
 	}
 	c.st = state
 	c.bindings.Invalidate(id)
-	delete(c.lastEnded, id)
+	c.mem.DeleteLastEnded(id)
 	c.list, c.listAt = nil, time.Now()
 	return nil
 }
@@ -261,4 +262,51 @@ func (p channelPorts) CommitStart(next []*channel.Run, folded []*channel.Run) an
 }
 func (p channelPorts) FollowRun(r *channel.Run, folded []*channel.Run, gone any) {
 	p.s.followChannelRun(r, folded, gone.(map[string]*chanLive))
+}
+
+// FindInterruptibleRun returns the /stop callback for the live run matching match, or nil when none is interruptible.
+// The returned callback rechecks under prog.mu then c.mu (global order prog.mu -> c.mu, never reversed).
+func (h larkHost) FindInterruptibleRun(match func(*channel.Run) bool) func(proto.Session, func(string) string) {
+	c := &h.s.chans
+	c.mu.Lock()
+	index := channelpace.SelectInterruptible(c.st.Runs, match)
+	if index < 0 {
+		c.mu.Unlock()
+		return nil
+	}
+	run := c.st.Runs[index]
+	prog := c.live[run.ID]
+	c.mu.Unlock()
+	if prog == nil {
+		return nil
+	}
+	return func(session proto.Session, interrupt func(string) string) {
+		prog.mu.Lock()
+		defer prog.mu.Unlock()
+		c.mu.Lock()
+		current := channelpace.InterruptCurrent(
+			run, session,
+			slices.Contains(c.st.Runs, run), c.live[run.ID] == prog,
+			match, c.mem.Answering(run.ID), prog.finished, prog.failing)
+		c.mu.Unlock()
+		if current {
+			prog.stoppedCard = interrupt(prog.stoppedCard)
+		}
+	}
+}
+
+// stopOutcome is what interrupting the current turn came to; the caller renders /stop or the card toast.
+type stopOutcome struct {
+	kind    string // success | info | error
+	message string
+}
+
+func (s *Service) turnPending(machine, session string) bool {
+	return session != "" && channelpace.PendingTurn(s.channelRuns(channel.Feishu), machine, session)
+}
+func (s *Service) interruptBotConversation(ctx context.Context, rt resolvedTarget) stopOutcome {
+	l := s.botLang(ctx)
+	err := s.call(ctx, rt.machine, "session.interrupt", map[string]any{"session_id": rt.session.SessionID}, nil)
+	kind, message := channelpace.StopNotice(l, rt.label, err)
+	return stopOutcome{kind: kind, message: message}
 }

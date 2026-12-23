@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/channelpace"
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -294,7 +295,7 @@ func TestTypedAnswerToACardEndedElsewhereIsNotForwarded(t *testing.T) {
 	s.setLarkNow(func() time.Time { return now })
 	seedCard(s, ix)
 	s.feishuInteractionDone(ix, "已在 App 中回答")
-	now = now.Add(endedAskFor + time.Second)
+	now = now.Add(channelpace.EndedAskFor + time.Second)
 	if botAnswer(t, s, f, "om_r", "2", "oa_1", "", "") {
 		t.Fatal("a card that ended long ago took the words")
 	}

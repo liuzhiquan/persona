@@ -68,3 +68,93 @@ func TestParkWatchLeaseRoundAndApproval(t *testing.T) {
 		}
 	}
 }
+
+// A check queued while another sweep holds the lease (ControlParkWatch moving next_at) is not written over when that
+// sweep finishes; with nothing queued, and for a hit, a stop or a lease another sweep took over, it is as before.
+func TestParkWatchCheckQueuedDuringALeaseSurvivesItsFinish(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	queued, scheduled := now.Add(time.Second), now.Add(5*time.Minute)
+	leased := func(t *testing.T) (*DB, ParkWatchRow) {
+		d := open(t)
+		ctx := t.Context()
+		if err := d.CreateTodo(ctx, TodoRow{ID: "watch-task", Title: "Monitor build", CreatedAt: now, UpdatedAt: now}); err != nil {
+			t.Fatal(err)
+		}
+		r := ParkWatchRow{TodoID: "watch-task", ParkAt: now, Machine: "computer", Command: "gh run list", Condition: json.RawMessage(`{"trigger":"changed"}`), Until: now.Add(time.Hour), NextAt: now}
+		if err := d.PutParkWatch(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+		claimed, err := d.ClaimParkWatches(ctx, now)
+		if err != nil || len(claimed) != 1 || !claimed[0].ClaimedNextAt.Equal(now) {
+			t.Fatalf("claim: %+v %v", claimed, err)
+		}
+		return d, claimed[0]
+	}
+	due := func(t *testing.T, d *DB, at time.Time) []ParkWatchRow {
+		rows, err := d.ClaimParkWatches(t.Context(), at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rows
+	}
+	queue := func(t *testing.T, d *DB, r ParkWatchRow, stop bool) {
+		if ok, err := d.ControlParkWatch(t.Context(), r.TodoID, r.ParkAt, stop, queued); err != nil || !ok {
+			t.Fatal("control refused", err)
+		}
+	}
+	finish := func(t *testing.T, d *DB, r ParkWatchRow, want bool) {
+		r.Observation, r.NextAt = json.RawMessage(`{"baseline":"checked"}`), scheduled
+		if changed, err := d.FinishParkWatch(t.Context(), r); err != nil || changed != want {
+			t.Fatalf("finish changed %t, want %t (%v)", changed, want, err)
+		}
+	}
+
+	t.Run("queued_check_kept", func(t *testing.T) {
+		d, r := leased(t)
+		queue(t, d, r, false)
+		finish(t, d, r, true)
+		if rows := due(t, d, queued); len(rows) != 1 || !rows[0].NextAt.Equal(queued) || string(rows[0].Observation) != `{"baseline": "checked"}` {
+			t.Fatalf("the queued check was written over by the finished one's schedule: %+v", rows)
+		}
+	})
+	t.Run("nothing_queued_keeps_the_schedule", func(t *testing.T) {
+		d, r := leased(t)
+		finish(t, d, r, true)
+		if rows := due(t, d, scheduled.Add(-time.Second)); len(rows) != 0 {
+			t.Fatalf("due before its schedule: %+v", rows)
+		}
+		if rows := due(t, d, scheduled); len(rows) != 1 || !rows[0].NextAt.Equal(scheduled) {
+			t.Fatalf("schedule lost: %+v", rows)
+		}
+	})
+	t.Run("hit_kept", func(t *testing.T) {
+		d, r := leased(t)
+		queue(t, d, r, false)
+		r.WakeKey = "hit@hash"
+		finish(t, d, r, true)
+		if rows := due(t, d, queued); len(rows) != 1 || rows[0].WakeKey != "hit@hash" {
+			t.Fatalf("hit lost: %+v", rows)
+		}
+	})
+	t.Run("stop_during_the_lease_wins", func(t *testing.T) {
+		d, r := leased(t)
+		queue(t, d, r, true)
+		finish(t, d, r, false)
+		if rows := due(t, d, scheduled); len(rows) != 0 {
+			t.Fatalf("a stopped watch came due again: %+v", rows)
+		}
+	})
+	t.Run("lease_taken_over_rejects_the_old_finish", func(t *testing.T) {
+		d, old := leased(t)
+		recovered := due(t, d, now.Add(4*time.Minute))
+		if len(recovered) != 1 {
+			t.Fatalf("abandoned lease not recovered: %+v", recovered)
+		}
+		queue(t, d, old, false)
+		finish(t, d, old, false)
+		finish(t, d, recovered[0], true)
+		if rows := due(t, d, queued); len(rows) != 1 || !rows[0].NextAt.Equal(queued) {
+			t.Fatalf("the queued check was lost after a takeover: %+v", rows)
+		}
+	})
+}

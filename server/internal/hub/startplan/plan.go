@@ -53,6 +53,9 @@ func Apply(dst assistantwire.AgentStartParams, plan assistantwire.AgentStartPlan
 	if plan.EnforceReadonly {
 		dst.Params["enforce_readonly"] = true
 	}
+	if plan.Visitor {
+		dst.Params["visitor"] = true
+	}
 	if plan.Exec != nil {
 		dst.Params["exec"] = *plan.Exec
 	}

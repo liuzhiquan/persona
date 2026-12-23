@@ -368,7 +368,7 @@ func TestTimelineEntriesOmitExtensionHiddenItemsAndCards(t *testing.T) {
 		card("hidden-item", feedTask, "hidden", at, nil),
 	}
 	plans := map[string]*testPlan{}
-	filtered, shownPlans, cardShown := ExtensionFeed(New(h), context.Background(), items, plans, planTasks)
+	filtered, shownPlans, cardShown := ExtensionFeed(New(h), context.Background(), items, plans, planTasks, planParents)
 	cards := []assistantwire.TaskCard{{TodoID: "shown", State: "done"}, {TodoID: "hidden", State: "done"}}
 	cards = slices.DeleteFunc(cards, func(c assistantwire.TaskCard) bool { return !cardShown(c) })
 	entries := TimelineEntries(filtered, shownPlans, cards)

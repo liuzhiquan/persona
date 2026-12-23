@@ -139,7 +139,7 @@
       "description": "只在它自己提醒时推送的任务：那句说明在首段，不进 detail（#2396）。",
       "source": "server/internal/prompts/assistant/task_run.md",
       "input": {
-        "text": "⏰ 新邮件（定时任务，每 5 分钟）\n（Persona 会按时再运行它，不用再用 schedule_followup 安排下一次。）\n（这个任务只在你用 notify_user 时才推送到手机：有用户需要知道的事就用 notify_user 推一条，没有就简短说一句，这次运行不会推送。）\n\n看看邮箱有没有新邮件，有就告诉我。"
+        "text": "⏰ 新邮件（定时任务，每 5 分钟）\n（Persona 会按时再运行它，不用再用 schedule_followup 安排下一次。）\n（这个任务只在你用 notify_user 时才推送到手机：只有用户订阅的任务或经核验的 owner_quote 能响铃，自填 P0 不会让无引用通知响铃；有用户需要知道的事就用 notify_user 推一条，没有就简短说一句，这次运行不会推送。）\n\n看看邮箱有没有新邮件，有就告诉我。"
       },
       "expected": {
         "kind": "followup",

@@ -57,11 +57,12 @@ func (t *fakeTrack) Override() []byte                      { return t.override }
 
 // fakeKind is a kind as the fake registry holds it.
 type fakeKind struct {
-	slug, title        string
-	config             assistantwire.TrackKindConfig
-	builtin, extension bool
-	revision           int64
-	disabled           string
+	slug, title                       string
+	config                            assistantwire.TrackKindConfig
+	boundExtension, boundInstallation string
+	builtin, extension                bool
+	revision                          int64
+	disabled                          string
 }
 
 func (k *fakeKind) Slug() string                          { return k.slug }
@@ -71,6 +72,12 @@ func (k *fakeKind) Builtin() bool                         { return k.builtin }
 func (k *fakeKind) Extension() bool                       { return k.extension }
 func (k *fakeKind) Revision() int64                       { return k.revision }
 func (k *fakeKind) Disabled() string                      { return k.disabled }
+func (k *fakeKind) SpaceBinding() (string, string, bool) {
+	if k.boundExtension == "" || k.boundInstallation == "" {
+		return "", "", false
+	}
+	return k.boundExtension, k.boundInstallation, true
+}
 
 // write is one write the fake store took, with everything it was given.
 type write struct {
@@ -692,6 +699,25 @@ func TestCreateRefusesWhatItCannotTake(t *testing.T) {
 				t.Fatalf("a refused creation registered %d tracks, want %d", len(h.tracks), n)
 			}
 		})
+	}
+}
+
+func TestCreatePinsVerifiedExtensionInstallation(t *testing.T) {
+	h, _ := newFakeHost(t)
+	h.kinds = append(h.kinds, &fakeKind{
+		slug: "healthx", title: "Health X", extension: true, revision: 1,
+		config:            assistantwire.TrackKindConfig{Schema: 1, Template: "space"},
+		boundExtension:    "healthx",
+		boundInstallation: "healthx@1700000000000000",
+	})
+	w := serve(h, http.MethodPost, "/api/v1/assistant/tracks", `{"slug":"qa-health","kind":"healthx","title":"QA health"}`)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	got := h.take()
+	if len(got.writes) != 1 || got.writes[0].track.BoundExtension != "healthx" ||
+		got.writes[0].track.BoundInstallation != "healthx@1700000000000000" {
+		t.Fatalf("the new track did not pin the verified installation: %+v", got.writes)
 	}
 }
 

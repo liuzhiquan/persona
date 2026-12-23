@@ -103,7 +103,7 @@ func TestModelRunAgyWarmLRUEvictsLeastRecentlyUsedIdle(t *testing.T) {
 }
 
 // TestModelRunAgyWarmLRUNeverEvictsBusy moved to
-// internal/agentexec/modelpool/warm_pool_rules_whitebox_test.go (#33387,
+// internal/node/agentexec/modelpool/warm_pool_rules_whitebox_test.go (#33387,
 // W10-1b1): it exercises the exported Pool state machine directly.
 
 func TestModelRunAgyWarmModelChangeReusesWorker(t *testing.T) {

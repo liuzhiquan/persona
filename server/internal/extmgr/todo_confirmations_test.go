@@ -51,7 +51,7 @@ func TestTodoConfirmationZeroPrecreationAndConcurrentOwnerAcceptance(t *testing.
 		if err := json.Unmarshal(raw, &req); err != nil {
 			return nil, err
 		}
-		if req.Method != "POST" || req.Path != "/api/v1/todos/from-source" || req.Header[assistantwire.ExtensionHeader][0] != "extension-A" {
+		if req.Method != "POST" || req.Path != assistantwire.PersonalTodoFromSourcePath || req.Header[assistantwire.ExtensionHeader][0] != "extension-A" {
 			return nil, fmt.Errorf("wrong source create route or scope: %+v", req)
 		}
 		var in assistantwire.SourceTodoRequest
@@ -154,6 +154,77 @@ func TestTodoConfirmationZeroPrecreationAndConcurrentOwnerAcceptance(t *testing.
 	if out.Code != http.StatusNotFound {
 		t.Fatalf("other extension read request: %d", out.Code)
 	}
+}
+
+func TestTodoConfirmationSourceRouteFallback(t *testing.T) {
+	personalPath := assistantwire.PersonalTodoFromSourcePath
+	for _, tc := range []struct {
+		name         string
+		moduleStatus int
+		wantPaths    []string
+		wantState    string
+	}{
+		{name: "module route", moduleStatus: http.StatusOK, wantPaths: []string{personalPath}, wantState: "accepted"},
+		{name: "module absent falls back once", moduleStatus: http.StatusNotFound, wantPaths: []string{personalPath, coreTodoFromSourcePath}, wantState: "accepted"},
+		{name: "invalid does not fall back", moduleStatus: http.StatusBadRequest, wantPaths: []string{personalPath}, wantState: "accepting"},
+		{name: "gone does not fall back", moduleStatus: http.StatusGone, wantPaths: []string{personalPath}, wantState: "accepting"},
+		{name: "unavailable does not fall back", moduleStatus: http.StatusInternalServerError, wantPaths: []string{personalPath}, wantState: "accepting"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newBotWorld(t)
+			w.pair(t)
+			var requests []assistantwire.HTTPRequest
+			w.a.on(assistantwire.MethodHTTP, func(raw json.RawMessage) (any, error) {
+				var req assistantwire.HTTPRequest
+				if err := json.Unmarshal(raw, &req); err != nil {
+					return nil, err
+				}
+				requests = append(requests, req)
+				status := tc.moduleStatus
+				if req.Path == coreTodoFromSourcePath {
+					status = http.StatusOK
+				}
+				if status != http.StatusOK {
+					return assistantwire.HTTPResponse{Status: status, Body: []byte(http.StatusText(status))}, nil
+				}
+				body, _ := json.Marshal(assistantwire.SourceTodoReply{TodoID: "todo_fallback", Created: true})
+				return assistantwire.HTTPResponse{Status: http.StatusOK, Body: body}, nil
+			})
+			accepted := confirmationPost(t, w, "fallback")
+			api, set := w.h.botAPI()
+			ctx := botcard.WithOfficialConnection(context.Background())
+			w.h.todoConfirmationAction(ctx, api, set, api.AppID(), set.Owner.ChatID,
+				confirmationPress(accepted.ID, "accept", set.Owner.OpenID, set.Owner.ChatID))
+			var stored todoConfirmation
+			if _, err := w.st.Setting(ctx, todoConfirmationPrefix+accepted.ID, &stored); err != nil {
+				t.Fatal(err)
+			}
+			if stored.State != tc.wantState || fmt.Sprint(pathsOf(requests)) != fmt.Sprint(tc.wantPaths) {
+				t.Fatalf("state %q, paths %v; want %q, %v", stored.State, pathsOf(requests), tc.wantState, tc.wantPaths)
+			}
+			if len(requests) == 2 {
+				module, core := requests[0], requests[1]
+				if string(module.Body) != string(core.Body) ||
+					module.Header[assistantwire.RoleHeader][0] != core.Header[assistantwire.RoleHeader][0] ||
+					module.Header[assistantwire.ExtensionHeader][0] != core.Header[assistantwire.ExtensionHeader][0] {
+					t.Fatalf("fallback changed the payload or scope: %+v -> %+v", module, core)
+				}
+				w.h.todoConfirmationAction(ctx, api, set, api.AppID(), set.Owner.ChatID,
+					confirmationPress(accepted.ID, "accept", set.Owner.OpenID, set.Owner.ChatID))
+				if len(requests) != 2 {
+					t.Fatalf("accepted confirmation replayed the create: %d calls", len(requests))
+				}
+			}
+		})
+	}
+}
+
+func pathsOf(requests []assistantwire.HTTPRequest) []string {
+	paths := make([]string, len(requests))
+	for i, req := range requests {
+		paths[i] = req.Path
+	}
+	return paths
 }
 
 func TestTodoConfirmationExpiryAndPairingFence(t *testing.T) {

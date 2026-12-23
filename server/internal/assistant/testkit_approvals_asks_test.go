@@ -83,7 +83,7 @@ func startPreparedTest(t *testing.T, ft *fleetTest, id, replacement string, appl
 		p := ft.s.fleet.interactions[id]
 		ft.s.fleet.mu.Unlock()
 		if p != nil {
-			ft.s.endPrepared(p, "cancelled", "test cleanup")
+			resolveFlow.EndPreparedIfBy(resolvePortFor(ft.s), p, "cancelled", "", "test cleanup", nil, "")
 		}
 	})
 	return done
@@ -235,7 +235,7 @@ func startPreparedInteraction(t *testing.T, ft *fleetTest, ix proto.Interaction,
 		p := ft.s.fleet.interactions[ix.ID]
 		ft.s.fleet.mu.Unlock()
 		if p != nil {
-			ft.s.endPrepared(p, "cancelled", "test cleanup")
+			resolveFlow.EndPreparedIfBy(resolvePortFor(ft.s), p, "cancelled", "", "test cleanup", nil, "")
 		}
 	})
 	return done

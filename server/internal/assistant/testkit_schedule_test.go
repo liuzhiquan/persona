@@ -16,6 +16,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/briefingadapt"
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/ownconfig"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/schedule/scheduletest"
@@ -673,9 +674,8 @@ func depsTask() schedule.Task {
 		Time: "09:00", Enabled: true, CreatedBy: "assistant"}
 }
 
-// round runs task id the way the scheduler does and gives its conversation the turn that round started: what came
-// before (earlier), the prompt the hub sent, written now, then whatever the agent did (extra), ending with the
-// task_plan call being made. It returns the conversation's machine and id.
+// round runs task id the way the scheduler does and gives its conversation the turn that round started: what came before
+// (earlier), the prompt the hub sent, then whatever the agent did (extra), ending with task_plan. It returns the machine and id.
 func (g *grantFixture) round(id string, earlier []proto.Item, extra ...proto.Item) (string, string) {
 	g.t.Helper()
 	return g.roundAs(id, false, earlier, extra...)
@@ -1043,7 +1043,7 @@ func newTaskExecutionWaitService(t *testing.T, f *fakeHub, h Hub, assistantConfi
 		if err := os.WriteFile(file, []byte(raw), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		c, err := readOwnConfig(file)
+		c, err := ownconfig.Read(file, maxSupervisionBatchMinutes)
 		if err != nil {
 			t.Fatal(err)
 		}

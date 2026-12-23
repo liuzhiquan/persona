@@ -947,17 +947,18 @@ func TestDirectionTreeSupervisorHeldDirectAndFoldedSubagentCards(t *testing.T) {
 		proto.Session{MachineID: "mac", SessionID: "s-alpha-direct", Title: "Alpha direct", Status: proto.StatusBlocked, State: proto.StateNeedsYou, PendingInteractions: 1, StateSince: recent, UpdatedAt: recent},
 		proto.Session{MachineID: "mac", SessionID: "s-alpha-parent", Title: "Alpha parent", Status: proto.StatusBlocked, State: proto.StateNeedsYou, PendingInteractions: 1, StateSince: recent, UpdatedAt: recent},
 		proto.Session{MachineID: "mac", SessionID: "s-alpha-sub", Title: "Alpha subagent", Status: proto.StatusBlocked, State: proto.StateNeedsYou, PendingInteractions: 1, StateSince: recent, UpdatedAt: recent},
+		proto.Session{MachineID: "mac", SessionID: "s-alpha-mid", Title: "Alpha mid", Status: proto.StatusBlocked, State: proto.StateNeedsYou, StateSince: recent, UpdatedAt: recent},
 		proto.Session{MachineID: "mac", SessionID: "s-alpha-idle", Title: "Alpha idle", Status: proto.StatusIdle, State: proto.StateIdle, StateSince: recent, UpdatedAt: recent},
 		proto.Session{MachineID: "mac", SessionID: "s-beta-mixed", Title: "Beta mixed", Status: proto.StatusBlocked, State: proto.StateNeedsYou, PendingInteractions: 2, StateSince: recent, UpdatedAt: recent},
 	)
 
-	// Fold s-alpha-sub under s-alpha-parent as fleet_fold does on the hub.
+	// Fold s-alpha-sub under s-alpha-parent, through the task Agent s-alpha-mid, as fleet_fold does on the hub.
 	e.s.fleet.foldMu.Lock()
 	if e.s.fleet.folds == nil {
 		e.s.fleet.folds = map[string]fleetinventory.Fold{}
 	}
 	e.s.fleet.folds["mac"] = fleetinventory.FoldSessions([]proto.Session{
-		{SessionID: "s-alpha-parent"}, {SessionID: "s-alpha-sub", ParentSessionID: "s-alpha-parent"},
+		{SessionID: "s-alpha-parent"}, {SessionID: "s-alpha-mid", ParentSessionID: "s-alpha-parent"}, {SessionID: "s-alpha-sub", ParentSessionID: "s-alpha-mid"},
 	}, nil)
 	e.s.fleet.foldMu.Unlock()
 
@@ -974,7 +975,7 @@ func TestDirectionTreeSupervisorHeldDirectAndFoldedSubagentCards(t *testing.T) {
 		ID: "ix-alpha-sub-ro", MachineID: "mac", SessionID: "s-alpha-sub",
 		Kind: proto.IxPermission, ToolName: "Read", Delegating: true,
 		CreatedAt: recent, ExpiresAt: now.Add(time.Hour),
-	}}
+	}, route: &askRoute{todo: "t", ladder: []string{"conv_lead_a"}}}
 	// Claimed card must be ignored by pendingOf and heldOnlySessions.
 	e.s.fleet.interactions["ix-alpha-claimed"] = &pending{claimed: true, ix: proto.Interaction{
 		ID: "ix-alpha-claimed", MachineID: "mac", SessionID: "s-alpha-direct",
@@ -1002,7 +1003,7 @@ func TestDirectionTreeSupervisorHeldDirectAndFoldedSubagentCards(t *testing.T) {
 	foldedHeldID := e.task("dir-alpha folded subagent held permission", func(td *Todo) {
 		td.DirectionID = "conv_lead_a"
 		td.Supervision = &Supervision{Supervisor: "conv_lead_a", UpdatedAt: recent}
-		td.Agents = []TodoAgent{{MachineID: "mac", SessionID: "s-alpha-parent", Title: "Alpha parent"}}
+		td.Agents = []TodoAgent{{MachineID: "mac", SessionID: "s-alpha-parent", Title: "Alpha parent"}, {MachineID: "mac", SessionID: "s-alpha-mid", Title: "Alpha mid"}}
 	})
 	failedStartID := e.task("dir-alpha supervised failed start", func(td *Todo) {
 		td.DirectionID = "conv_lead_a"
@@ -1059,8 +1060,15 @@ func TestDirectionTreeSupervisorHeldDirectAndFoldedSubagentCards(t *testing.T) {
 	if alphaTasks[foldedHeldID].State != treeWorking {
 		t.Errorf("folded held task state = %q, want %q", alphaTasks[foldedHeldID].State, treeWorking)
 	}
-	if got := alphaTasks[foldedHeldID].Agents[0].State; got != proto.StateWorking {
-		t.Errorf("folded held parent agent state = %q, want %q", got, proto.StateWorking)
+	for _, a := range alphaTasks[foldedHeldID].Agents { // the parent and the task Agent the sub-agent passes on its way up
+		if a.State != proto.StateWorking {
+			t.Errorf("folded held task's agent %+v, want %q", a, proto.StateWorking)
+		}
+	}
+	// The task Agent the sub-agent passes on its way up sees its held card in the task views alone: no push, no answer.
+	_, mid := e.s.routedTo("ix-alpha-sub-ro", "s-alpha-mid", false)
+	if _, lead := e.s.routedTo("ix-alpha-sub-ro", "conv_lead_a", false); mid || !lead || len(e.f.pushed()) != 0 {
+		t.Errorf("answers: task Agent %v, its supervisor %v; pushes %d: want the supervisor's alone, none", mid, lead, len(e.f.pushed()))
 	}
 	if alphaTasks[failedStartID].State != treeWorking {
 		t.Errorf("supervised failed start state = %q, want %q", alphaTasks[failedStartID].State, treeWorking)
@@ -1112,6 +1120,9 @@ func TestDirectionTreeSupervisorHeldDirectAndFoldedSubagentCards(t *testing.T) {
 	alphaAfter := taskMap(dirAlphaAfter)
 	if alphaAfter[foldedHeldID].State != treeNeedsYou || alphaAfter[foldedHeldID].Agents[0].State != proto.StateNeedsYou {
 		t.Fatalf("after escalation: folded task=%+v, want task/agent needs_you", alphaAfter[foldedHeldID])
+	}
+	if asks := e.s.todoProjectionOf(ctx, e.s.treeTodos(), now).byID()[foldedHeldID].Asks; len(asks) != 1 {
+		t.Fatalf("after escalation: the folded task asks %d times, want once (two of its runs see the card)", len(asks))
 	}
 	if dirAlphaAfter.Counts.NeedsYou != 2 {
 		t.Fatalf("after escalation: dir-alpha counts=%+v, want NeedsYou=2", dirAlphaAfter.Counts)

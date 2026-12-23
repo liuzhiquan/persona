@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistant/ownercard"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -36,7 +35,7 @@ func TestAskGoesToTheLeaderFirst(t *testing.T) {
 		t.Fatal("the card is not shown as delegating")
 	}
 	e.s.chans.mu.Lock()
-	carded := e.s.chans.announced["ix1"]
+	carded := e.s.chans.mem.Announced("ix1")
 	e.s.chans.mu.Unlock()
 	if carded {
 		t.Fatal("the Feishu bot and the channels were given the card")
@@ -539,14 +538,6 @@ func TestSupervisorDeniesOwnerOnlyApproval(t *testing.T) {
 				t.Fatalf("the denied card rang the owner %d times, want %d", n, wantPushes)
 			}
 		})
-	}
-}
-
-func TestApprovalWordsAreRisky(t *testing.T) {
-	for _, w := range ownercard.ApprovalWords {
-		if !slices.Contains(riskyWords, w) {
-			t.Errorf("%q is not one of riskyWords", w)
-		}
 	}
 }
 

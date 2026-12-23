@@ -85,14 +85,23 @@ class TodoImagesNotSavedException(
 ) : IllegalStateException(message)
 
 /**
- * Validates that [image] points strictly to the owning manager's expected private media route for [todoId],
- * returning the relative `/api/v1/...` path (or null when [image.url] does not match).
- * Mirrors Web `storedTodoImagePath` (`web/src/features/todos/detail/TodoImages.tsx`).
+ * Validates that [image] points strictly to the owning task's or to-do's expected private media route for [todoId],
+ * returning the relative `/api/v1/...` path without a query (or null when [image.url] does not match).
+ *
+ * Mirrors Web `taskImagePath` (`web/src/features/tasks/api.ts`) and Android
+ * `CoreTaskDetailFormatting.validTaskImagePath`: a blank URL denotes the Core `/tasks` route, surrounding whitespace
+ * is ignored, and a query suffix (such as the manager selector) is ignored after the validated path.
  */
 fun storedTodoImagePath(todoId: String, image: TodoImage): String? {
     if (todoId.isBlank() || image.id.isBlank()) return null
-    val expected = "/api/v1/todos/${encodeTodoPathSegment(todoId)}/images/${encodeTodoPathSegment(image.id)}"
-    return if (image.url == expected) expected else null
+    val encodedTodo = encodeTodoPathSegment(todoId)
+    val encodedImage = encodeTodoPathSegment(image.id)
+    val expectedTasks = "/api/v1/tasks/$encodedTodo/images/$encodedImage"
+    val expectedTodos = "/api/v1/todos/$encodedTodo/images/$encodedImage"
+    val raw = image.url.trim()
+    if (raw.isEmpty()) return expectedTasks
+    val bare = raw.substringBefore('?')
+    return if (bare == expectedTasks || bare == expectedTodos) bare else null
 }
 
 /**

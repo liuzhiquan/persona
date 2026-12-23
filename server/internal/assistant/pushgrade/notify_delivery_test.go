@@ -79,6 +79,9 @@ func TestMissed(t *testing.T) {
 		{"filtered", assistantwire.NotifyResult{OK: true, Reason: MissedFiltered, Devices: devices(0)}, MissedFiltered},
 		{"no device", assistantwire.NotifyResult{OK: true, Reason: MissedNoDevice, Devices: devices(0)}, MissedNoDevice},
 		{"an old hub's filtered without a device count", assistantwire.NotifyResult{OK: true, Reason: MissedFiltered}, ""},
+		{"unknown receipt without devices", assistantwire.NotifyResult{OK: true, Unknown: true}, MissedUnknown},
+		{"unknown receipt with devices", assistantwire.NotifyResult{OK: true, Unknown: true, Devices: devices(2)}, MissedUnknown},
+		{"unknown receipt after held false", assistantwire.NotifyResult{OK: true, Unknown: true, Held: true, Reason: "ln_p1_held"}, MissedUnknown},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := Missed(tc.res); got != tc.want {
@@ -184,6 +187,8 @@ func TestDevicesTextAndSkippedCopies(t *testing.T) {
 		{"sent to one", assistantwire.NotifyResult{OK: true, Devices: &one}, "assistant-notify.sent_notice"},
 		{"filtered", assistantwire.NotifyResult{OK: true, Reason: MissedFiltered, Devices: &zero}, "assistant-notify.filtered_notice"},
 		{"no device", assistantwire.NotifyResult{OK: true, Reason: MissedNoDevice, Devices: &zero}, "assistant-notify.no_device_notice"},
+		{"unknown receipt", assistantwire.NotifyResult{OK: true, Unknown: true}, "assistant-notify.not_alerted"},
+		{"unknown receipt with devices", assistantwire.NotifyResult{OK: true, Unknown: true, Devices: &one}, "assistant-notify.not_alerted"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			args := i18n.Args(nil)
@@ -203,6 +208,24 @@ func TestDevicesTextAndSkippedCopies(t *testing.T) {
 	} {
 		if got, want := AnswerText(en, res, skipped), DevicesText(en, res); got != want {
 			t.Fatalf("AnswerText with a skipped copy = %q, want %q", got, want)
+		}
+	}
+}
+
+// An explicit unknown receipt never enters the old-hub nil-Devices compatibility branch, so it is neither delivered
+// nor counted as a pushed card regardless of any device count it carries.
+func TestUnknownReceiptIsNeverDelivered(t *testing.T) {
+	one := 1
+	for _, res := range []assistantwire.NotifyResult{
+		{OK: true, Unknown: true},
+		{OK: true, Unknown: true, Devices: &one},
+		{OK: true, Unknown: true, Reason: MissedNoDevice, Devices: &one},
+	} {
+		if Missed(res) != MissedUnknown || Delivered(res) {
+			t.Fatalf("unknown receipt %+v: Missed=%q Delivered=%v, want unknown/not delivered", res, Missed(res), Delivered(res))
+		}
+		if got := DevicesText(i18n.Lang("en"), res); got != i18n.T(i18n.Lang("en"), "assistant-notify.not_alerted") {
+			t.Fatalf("DevicesText(unknown) = %q, want not-alerted copy", got)
 		}
 	}
 }

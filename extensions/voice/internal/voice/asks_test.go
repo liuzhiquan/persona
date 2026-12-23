@@ -651,3 +651,28 @@ func TestAsksWaitForTheStart(t *testing.T) {
 	a.send(map[string]any{"type": "text", "text": "第二个"})
 	a.until(askFrom("q1", askAnswered, byVoice))
 }
+
+// The call follows its bound conversation from start to end; the hub link drops (a redeploy) and connects again: it
+// subscribes again from the last line it saw, not from where the call began (that would replay every turn's end since
+// as if each had just ended).
+func TestBoundCatchesUpFromTheLinesSeen(t *testing.T) {
+	setVar(t, &linkBackoff, []time.Duration{50 * time.Millisecond})
+	hub := agentHub(t)
+	hub.add("a1", proto.Item{Role: "user", Kind: proto.KindText, Text: "修登录页的测试"}, proto.Item{Role: "assistant", Kind: proto.KindText, Text: "好"})
+	up := boundUpstream(t, false)
+	pl := testPlugin(t, liveProvider(up), hub.server(t))
+	a := dialApp(t, pl, boundStart("a1", nil))
+	a.until(ofType("ready"))
+	hub.subscribed("a1")
+	if _, sub := hub.subscribes("a1"); sub["since_seq"] != float64(2) {
+		t.Fatalf("subscribed with %v (its last line is 2)", sub)
+	}
+	hub.add("a1", proto.Item{Role: "assistant", Kind: proto.KindText, Text: "第一轮"})
+	hub.end("a1") // seq 4
+	time.Sleep(200 * time.Millisecond)
+	hub.dropWS()
+	waitFor(t, "a second subscribe", func() bool { n, _ := hub.subscribes("a1"); return n >= 2 })
+	if _, sub := hub.subscribes("a1"); sub["since_seq"] != float64(4) {
+		t.Fatalf("subscribed again with %v (the link saw up to 4)", sub)
+	}
+}

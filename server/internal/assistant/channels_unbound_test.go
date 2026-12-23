@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/channel"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -28,7 +29,7 @@ func TestChannelUnboundClearsWaitingBeforeRebind(t *testing.T) {
 			s.chans.st.Runs = []*channel.Run{{ID: "old-turn", Channel: "examplechat"}, {ID: "other-turn", Channel: "otherchat"}}
 			s.chans.st.Asks = append(s.chans.st.Asks, channel.NewAsk("otherchat", ix, time.Now()))
 			s.chans.st.Seen["examplechat"] = []string{"old-message"}
-			s.chans.noteEndedLocked(channel.NewAsk("examplechat", ix, time.Now()))
+			s.chans.mem.NoteEnded(channel.NewAsk("examplechat", ix, time.Now()), s.chans.clock())
 			s.saveChannelStateLocked()
 			s.chans.mu.Unlock()
 			b := &BusHub{svc: s, helloed: make(chan struct{})}
@@ -97,9 +98,20 @@ func TestChannelUnboundReportsStorageFailures(t *testing.T) {
 	t.Run("write", func(t *testing.T) {
 		st := &memStore{}
 		s := newServiceOn(t, newFakeHub().withMachine(), st)
-		st.FailPuts(errors.New("synthetic unbind failure"))
-		if err := s.ChannelUnbound(ctx, ChannelUnbound{Channel: "examplechat"}); err == nil {
-			t.Fatal("failed state write reported cleared")
+		s.chans.mu.Lock()
+		s.chans.stLoaded = true
+		s.chans.st.Runs = []*channel.Run{{ID: "old-run", Channel: "examplechat", MachineID: "server", SessionID: "s1"}}
+		s.chans.st.Asks = []*channel.Ask{channel.NewAsk("examplechat", proto.Interaction{ID: "old-ask", Kind: proto.IxPermission}, time.Now())}
+		s.chans.mu.Unlock()
+		st.FailPuts(db.ErrWriterLeaseLost)
+		if err := s.ChannelUnbound(ctx, ChannelUnbound{Channel: "examplechat"}); !errors.Is(err, db.ErrWriterLeaseLost) {
+			t.Fatalf("failed state write reported cleared: %v", err)
+		}
+		s.chans.mu.Lock()
+		runs, asks := len(s.chans.st.Runs), len(s.chans.st.Asks)
+		s.chans.mu.Unlock()
+		if runs != 1 || asks != 1 {
+			t.Fatalf("failed unbind rolled memory to runs=%d asks=%d, want 1 and 1", runs, asks)
 		}
 		st.FailPuts(nil)
 		if err := s.ChannelUnbound(ctx, ChannelUnbound{Channel: "examplechat"}); err != nil {

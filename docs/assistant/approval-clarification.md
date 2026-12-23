@@ -29,7 +29,7 @@ Every pending snapshot carries the current effective `expires_at`: during a paus
 
 ### Unanswered cards keep waiting (#10096)
 
-A notification is only a way to tell the owner that a card is waiting; the card itself must still be there when they open the Persona app or the web. When no notification reaches their devices (no working push route, the app in the background), they may only look much later. So when a prepared card's 75-second initial wait ends unanswered while its caller still waits (or its original decision deadline arrives first), the coordinator keeps it (`keepWaiting` in `server/internal/assistant/approval_clarify.go`) instead of expiring it:
+A notification is only a way to tell the owner that a card is waiting; the card itself must still be there when they open the Persona app or the web. When no notification reaches their devices (no working push route, the app in the background), they may only look much later. So when a prepared card's 75-second initial wait ends unanswered while its caller still waits (or its original decision deadline arrives first), the coordinator keeps it (`keepWaiting` in `server/internal/assistant/approvaldurable/clarify_flow.go`) instead of expiring it:
 
 - it is recorded in the approval journal, as on a first question, so its final outcome reaches the original conversation;
 - its deadline moves to the end of a 24-hour waiting window, and the apps are told the card again with that deadline, without a second push; the app and the web already load pending cards when they reconnect (`GET /api/v1/interactions`);

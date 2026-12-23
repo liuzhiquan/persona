@@ -2930,3 +2930,147 @@ describe("cross-assistant deep-link single-pane boundary (#18622)", () => {
     }
   });
 });
+
+describe("Integrations starter pack lazy discovery", () => {
+  const fullCatalogBody = {
+    edition: "full",
+    markets: [
+      {
+        id: "official",
+        spec: "github:nwverse/persona-extensions",
+        name: "Official extensions",
+        has_token: false,
+        extensions: 6,
+        official: true,
+        signature: { state: "signed", key_id: "k1" },
+      },
+    ],
+    extensions: [
+      {
+        market: "official",
+        market_name: "Official extensions",
+        id: "essentials-pack",
+        name: "常用合集",
+        version: "0.1.0",
+        kind: "extension_pack",
+        pack_member_count: 6,
+        description: "一次装好六个日常常用的官方扩展。",
+      },
+    ],
+  };
+
+  function stubStarterFetch(opts: {
+    extensions?: HubExtension[];
+    catalogResponse: () => Response | Promise<Response>;
+  }) {
+    let catalogCalls = 0;
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL) => {
+      const path = new URL(String(input), location.origin).pathname;
+      if (path === "/api/v1/managers") {
+        return new Response(JSON.stringify({ default: "assistant", managers: [{ id: "assistant", name: "助手", online: true, builtin: true }] }));
+      }
+      if (path === "/api/v1/assistant/capabilities") return new Response(JSON.stringify({}), { status: 404 });
+      if (path === "/api/v1/assistant/integrations") return new Response(JSON.stringify({}), { status: 404 });
+      if (path === "/api/v1/extensions" || path === "/api/v1/plugins") {
+        return new Response(JSON.stringify({ extensions: opts.extensions ?? [], can_install: true, markets: true }));
+      }
+      if (path === "/api/v1/extensions/-/catalog" || path === "/api/v1/plugins/-/catalog") {
+        catalogCalls += 1;
+        return opts.catalogResponse();
+      }
+      if (path === "/api/v1/channels") return new Response(JSON.stringify({ channels: [] }));
+      if (path === "/api/v1/connectors") return new Response(JSON.stringify({ connectors: [] }));
+      if (path === "/api/v1/subscriptions") return new Response(JSON.stringify({ subscriptions: [] }));
+      if (path === "/api/v1/mail/accounts") return new Response(JSON.stringify({ accounts: [] }));
+      if (path === "/api/v1/feishu-bot/status") return new Response(JSON.stringify({ configured: false, running: false }));
+      return new Response(JSON.stringify({}));
+    }));
+    return () => catalogCalls;
+  }
+
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  it("lazily queries getCatalog once when signed in with no non-built-in extensions and renders compact StarterPackCard", async () => {
+    setPairedToken("tok-starter");
+    const getCatalogCalls = stubStarterFetch({
+      extensions: [
+        { id: "builtin-voice", name: "Voice", kind: "tool", status: "running", source: "builtin", enabled: true },
+      ],
+      catalogResponse: () => new Response(JSON.stringify(fullCatalogBody)),
+    });
+    const onOpen = vi.fn();
+    await act(async () => root.render(show(null, { onOpen })));
+    await flush();
+
+    expect(getCatalogCalls()).toBe(1);
+    const card = host.querySelector<HTMLElement>('[data-testid="starter-pack-card"]');
+    expect(card).not.toBeNull();
+    expect(card!.getAttribute("data-starter-pack-compact")).toBe("1");
+
+    act(() => host.querySelector<HTMLButtonElement>('[data-testid="starter-pack-preview"]')!.click());
+    expect(onOpen).toHaveBeenCalledWith(
+      expect.objectContaining({ view: { kind: "item", market: "official", id: "essentials-pack" } }),
+      undefined,
+    );
+
+    act(() => host.querySelector<HTMLButtonElement>('[data-testid="starter-pack-dismiss"]')!.click());
+    await flush();
+    expect(host.querySelector('[data-testid="starter-pack-card"]')).toBeNull();
+  });
+
+  it("skips getCatalog when a non-built-in extension is already installed or when signed out", async () => {
+    setPairedToken("tok-installed");
+    const installedCalls = stubStarterFetch({
+      extensions: [
+        { id: "weather", name: "Weather", kind: "tool", status: "running", source: "installed", enabled: true },
+      ],
+      catalogResponse: () => new Response(JSON.stringify(fullCatalogBody)),
+    });
+    await act(async () => root.render(show(null)));
+    await flush();
+    expect(installedCalls()).toBe(0);
+    expect(host.querySelector('[data-testid="starter-pack-card"]')).toBeNull();
+
+    // Signed out: never calls getCatalog.
+    act(() => root.unmount());
+    root = createRoot(host);
+    setPairedToken("");
+    const signedOutCalls = stubStarterFetch({
+      extensions: [],
+      catalogResponse: () => new Response(JSON.stringify(fullCatalogBody)),
+    });
+    await act(async () => root.render(show(null)));
+    await flush();
+    expect(signedOutCalls()).toBe(0);
+    expect(host.querySelector('[data-testid="starter-pack-card"]')).toBeNull();
+  });
+
+  it("stays silent with no error banner when the marketplace is offline or edition is core", async () => {
+    setPairedToken("tok-offline");
+    stubStarterFetch({
+      extensions: [],
+      catalogResponse: () => Promise.reject(new TypeError("Failed to fetch")),
+    });
+    await act(async () => root.render(show(null)));
+    await flush();
+    expect(host.querySelector('[data-testid="starter-pack-card"]')).toBeNull();
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+
+    act(() => root.unmount());
+    root = createRoot(host);
+    stubStarterFetch({
+      extensions: [],
+      catalogResponse: () => new Response(JSON.stringify({ ...fullCatalogBody, edition: "core" })),
+    });
+    await act(async () => root.render(show(null)));
+    await flush();
+    expect(host.querySelector('[data-testid="starter-pack-card"]')).toBeNull();
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+  });
+});

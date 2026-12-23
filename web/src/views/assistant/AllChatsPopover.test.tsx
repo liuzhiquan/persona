@@ -7,6 +7,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { initI18n, t } from "../../i18n";
 import { buildTaskChatFallback } from "../../lib/conversation-origins";
+import { onDraftEvent } from "../../lib/drafts";
 import { DEFAULT_ROW_DISPLAY, resetSidebarRowDisplay, setSidebarRowDisplayOption } from "../../lib/sidebar-display";
 import { getState } from "../../lib/store";
 import type { Session } from "../../lib/types";
@@ -109,6 +110,70 @@ describe("All Persona chats beside the sidebar", () => {
     expect([...rows].map((r) => r.querySelector(".status-mark")?.getAttribute("data-state"))).toEqual(["idle", "unread", "idle"]);
     // the origin mark on the ones Persona opened by itself, none on the user's own
     expect([...rows].map((r) => r.querySelector("[data-origin-mark]")?.getAttribute("data-origin-mark"))).toEqual(["lark_agent", "task", undefined]);
+  });
+
+  it("says a draft left in a chat's box under its title, as the sidebar row does, and not while that box is open (#38161)", () => {
+    localStorage.setItem("draft:m1/a", "先跑一遍测试\n\n再看  覆盖率");
+    localStorage.setItem("draft:m1/b", "回头再看");
+    // b's box is on screen (you are in it): its row says nothing, as in the sidebar
+    const stop = onDraftEvent("m1/b", () => {});
+    try {
+      draw(true, vi.fn(), [
+        chat("a", "补齐网络层的单元测试", { last_text: "上次的回答", updated_at: "2026-12-01T10:03:00Z" }),
+        chat("b", "整理发布说明", { updated_at: "2026-12-01T10:02:00Z" }),
+        chat("c", "晨间简报", { updated_at: "2026-12-01T10:01:00Z" }),
+      ]);
+      const rows = options();
+      expect(rows[0].querySelector("[data-draft]")?.textContent).toBe("草稿：先跑一遍测试 再看 覆盖率");
+      expect(rows[0].querySelector("[data-draft] .text-status-needs-ink")?.textContent).toBe("草稿：");
+      expect(rows[1].querySelector("[data-draft]")).toBeNull();
+      expect(rows[2].querySelector("[data-draft]")).toBeNull();
+    } finally {
+      stop();
+      localStorage.removeItem("draft:m1/a");
+      localStorage.removeItem("draft:m1/b");
+    }
+  });
+
+  it("is the sidebar's own row: its time by the one time rule, and the count of what waits on you (#38161)", () => {
+    draw(true, vi.fn(), [
+      chat("a", "群里的需求", { pending_interactions: 2, updated_at: "2026-12-01T10:03:00Z" }),
+      chat("b", "晨间简报", { updated_at: "2026-12-01T10:02:00Z" }),
+    ]);
+    const [a, b] = options();
+    // a date (DESIGN_SYSTEM.md 5.8), never a clock time; the exact moment on hover and for screen readers
+    const time = b.querySelector("time");
+    expect(time?.getAttribute("data-ui-placement")).toBe("core/navigation.conversation-row-timestamp");
+    expect(time?.getAttribute("datetime")).toBe("2026-12-01T10:02:00Z");
+    expect(time?.querySelector("[aria-hidden]")?.textContent).not.toMatch(/\d:\d{2}/);
+    // the count of what waits on you at its end, as in the sidebar (the Agent rows' count badge)
+    expect([...a.querySelectorAll("[aria-hidden]")].some((el) => el.textContent === "2")).toBe(true);
+    expect(b.querySelector("[aria-hidden]")?.textContent).not.toBe("2");
+  });
+
+  it("moves its selection with the keys and the pointer, and opens the chosen chat", () => {
+    const onClose = draw(true, vi.fn(), [
+      chat("a", "群里的需求", { updated_at: "2026-12-01T10:03:00Z" }),
+      chat("b", "晨间简报", { updated_at: "2026-12-01T10:02:00Z" }),
+      chat("c", "给物业的报修邮件", { updated_at: "2026-12-01T10:01:00Z" }),
+    ], { routeOf: (s) => ({ name: "persona", sid: s.session_id }), activeKey: "j:b" });
+    const selected = () => options().map((r) => r.getAttribute("aria-selected"));
+    expect(selected()).toEqual(["true", "false", "false"]);
+    // the open chat is said on its option, the element a screen reader reads (its link inside is the option's text)
+    expect(options().map((r) => r.getAttribute("aria-current"))).toEqual([null, "page", null]);
+    expect(options()[0].className).toContain("bg-hover");
+    act(() => void input().dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })));
+    expect(selected()).toEqual(["false", "true", "false"]);
+    act(() => void options()[2].dispatchEvent(new MouseEvent("mousemove", { bubbles: true })));
+    expect(selected()).toEqual(["false", "false", "true"]);
+    expect(options()[1].className).not.toContain("bg-hover");
+    act(() => void input().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    expect(location.pathname).toMatch(/\/persona\/c$/);
+    expect(onClose).toHaveBeenCalled();
+    onClose.mockClear();
+    act(() => options()[0].querySelector("a")!.click());
+    expect(location.pathname).toMatch(/\/persona\/a$/);
+    expect(onClose).toHaveBeenCalled();
   });
 
   it("falls back to scheduled tasks and background supervisor when a hub sends no origin (#25038)", () => {
@@ -295,10 +360,10 @@ describe("All Persona chats beside the sidebar", () => {
     const onClose = draw(true, vi.fn(), [chat("a", "Project notes")], { main, activeKey: "persona" });
     const titles = () => options().map((r) => r.querySelector(".truncate")?.textContent);
     expect(titles()).toEqual([t("sidebar.main_chat"), "Project notes"]);
-    const first = options()[0] as HTMLAnchorElement;
+    const first = options()[0];
     expect(first.getAttribute("aria-current")).toBe("page");
     // ⌘-click opens the main chat, not the Start page `/` opens in a new tab
-    expect(first.getAttribute("href")).toBe("/persona");
+    expect(first.querySelector("a")?.getAttribute("href")).toBe("/persona");
     expect(first.closest('[role="group"]')?.getAttribute("aria-label")).toBe(t("sidebar.main_chat"));
     expect(first.closest('[role="group"]')?.children).toHaveLength(1);
 
@@ -311,10 +376,34 @@ describe("All Persona chats beside the sidebar", () => {
     expect(titles()).toEqual(["Project notes"]);
 
     search("");
+    // a draft left in the main chat's box shows on its row here as on any other (#38161)
+    act(() => {
+      localStorage.setItem("draft:m1/main", "晚饭改到七点");
+      window.dispatchEvent(new StorageEvent("storage", { key: "draft:m1/main" }));
+    });
+    draw(true, onClose, [chat("a", "Project notes")], { main: { ...main }, activeKey: "" });
+    expect(options()[0].querySelector("[data-draft]")?.textContent).toBe("草稿：晚饭改到七点");
+    localStorage.removeItem("draft:m1/main");
     history.replaceState(null, "", "/history");
     act(() => { input().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); });
     expect(location.pathname).toBe("/");
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows on the main chat's row the count its sidebar row shows, in words with the conversation tree on (#38161)", () => {
+    const main = chat("main", "Persona", { pending_interactions: 1 });
+    const badge = () => options()[0].querySelector(".rounded-full [aria-hidden]")?.textContent;
+    // the sidebar's count, not the row's own cards: it also takes in what is asked of you outside the chat
+    const onClose = draw(true, vi.fn(), [chat("a", "Project notes")], { main, mainWaiting: 3 });
+    expect(badge()).toBe("3");
+    draw(true, onClose, [chat("a", "Project notes")], { main, mainWaiting: 0 });
+    expect(badge()).toBeUndefined();
+    draw(true, onClose, [chat("a", "Project notes")], { main, mainWaiting: 3, mainBackground: { running: true, needs_you: 3 } });
+    expect(badge()).toBeUndefined();
+    expect(options()[0].querySelector("[data-ui-placement='core/navigation.conversation-row-secondary-hints']")?.textContent).toBe(t("sidebar.leader_needs_you", { count: 3 }));
+    // hints hidden on rows: the number says it, as the sidebar's main chat row still does
+    act(() => setSidebarRowDisplayOption("secondaryHints", false));
+    expect(badge()).toBe("3");
   });
 
   it("filters the main chat by origin as the full page does (#36695)", () => {

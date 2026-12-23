@@ -50,8 +50,13 @@ type Lane struct {
 	name string
 	run  func(ctx context.Context, e *kb.Engine)
 
-	running bool // only the loop's goroutine reads and writes these two
-	due     bool
+	running   bool // only the loop's goroutine reads and writes these three
+	due       bool
+	lastStart uint64 // the round that last started it; fairness among deferred heavy lanes
+
+	// heavy marks one of the model/IO lanes the global background limit covers. The index lane has its own
+	// cooperative yield, and the test lanes leave it false.
+	heavy bool
 
 	// unconfigured: the model uses (kb, kb.topics, ...) the lane's runs found no model set up for, each said
 	// once in the log; only the lane's own runs, one at a time, read and write it.
@@ -62,6 +67,7 @@ type Lane struct {
 type kbLanes struct {
 	lanes []*Lane
 	done  chan *Lane
+	round uint64
 }
 
 func newKBLanes(lanes ...*Lane) *kbLanes {
@@ -94,17 +100,43 @@ func (k *kbLanes) ended(l *Lane) { l.running = false }
 // startDue starts every due lane that is not running, each in its own goroutine through run. prepare runs first, once,
 // and only when a lane would start; false: none starts and they stay due.
 func (k *kbLanes) startDue(prepare func() bool, run func(l *Lane)) {
-	var start []*Lane
+	k.startDueAdmitted(prepare, nil, run)
+}
+
+// startDueAdmitted is startDue with the global heavy-lane admission decision. admit is called for each due heavy
+// lane in least-recently-started order with the number already selected or running; false leaves that lane due for
+// a later round. A denied lane is never dropped. With nil admit every due lane starts, as the unit tests' lanes do.
+func (k *kbLanes) startDueAdmitted(prepare func() bool, admit func(l *Lane, heavyRunning int) bool, run func(l *Lane)) {
+	var candidates []*Lane
+	heavyRunning := 0
 	for _, l := range k.lanes {
+		if l.running && l.heavy {
+			heavyRunning++
+		}
 		if l.due && !l.running {
-			start = append(start, l)
+			candidates = append(candidates, l)
+		}
+	}
+	// Older starts go first, so a lane deferred behind the same cap does not starve behind the declaration order.
+	sort.SliceStable(candidates, func(i, j int) bool {
+		return candidates[i].lastStart < candidates[j].lastStart
+	})
+	var start []*Lane
+	for _, l := range candidates {
+		if l.heavy && admit != nil && !admit(l, heavyRunning) {
+			continue
+		}
+		start = append(start, l)
+		if l.heavy {
+			heavyRunning++
 		}
 	}
 	if len(start) == 0 || !prepare() {
 		return
 	}
+	k.round++
 	for _, l := range start {
-		l.due, l.running = false, true
+		l.due, l.running, l.lastStart = false, true, k.round
 		go func() {
 			defer func() { k.done <- l }()
 			run(l)
@@ -118,20 +150,20 @@ func (c *Component) LaneSet(r *Rounds) *kbLanes {
 	topics := &kbScans{}                         // the topics lane's (only that lane touches it; the organize lane reads settled)
 	organized := &kbOrganizeRuns{topics: topics} // the organize lane's (only that lane touches it)
 	return newKBLanes(
-		&Lane{name: "archive", run: func(ctx context.Context, e *kb.Engine) { c.kbArchiveLane(ctx, e, r) }},
-		&Lane{name: "topics", run: func(ctx context.Context, e *kb.Engine) { c.kbTopicsLane(ctx, e, topics) }},
+		&Lane{name: "archive", heavy: true, run: func(ctx context.Context, e *kb.Engine) { c.kbArchiveLane(ctx, e, r) }},
+		&Lane{name: "topics", heavy: true, run: func(ctx context.Context, e *kb.Engine) { c.kbTopicsLane(ctx, e, topics) }},
 		// The daily tidy of the topics' subtopics and tree, a Labs trial (kb_organize.go): beside topics, as both write topics/.
-		&Lane{name: "organize", run: func(ctx context.Context, e *kb.Engine) { c.kbOrganizeLane(ctx, e, organized) }},
+		&Lane{name: "organize", heavy: true, run: func(ctx context.Context, e *kb.Engine) { c.kbOrganizeLane(ctx, e, organized) }},
 		// The three recording lanes below are the recording module's (kb.Engine.RecordingProvider): without it they
 		// run and do nothing, and what is stored stays as it is.
 		// Meetings' minutes (modules/recording/writers/minutes.go): a recording's can take many calls, so they have their own lane.
-		&Lane{name: "minutes", run: func(ctx context.Context, e *kb.Engine) { e.RecordingProvider().WriteMinutes(ctx, 2) }},
+		&Lane{name: "minutes", heavy: true, run: func(ctx context.Context, e *kb.Engine) { e.RecordingProvider().WriteMinutes(ctx, 2) }},
 		// Live titles of recordings still recording (kb/recording_title.go, #8873): a short call each, never behind a
 		// long meeting's minutes.
-		&Lane{name: "titles", run: func(ctx context.Context, e *kb.Engine) { e.RecordingProvider().TitleRecordings(ctx, 2) }},
+		&Lane{name: "titles", heavy: true, run: func(ctx context.Context, e *kb.Engine) { e.RecordingProvider().TitleRecordings(ctx, 2) }},
 		// All-day recordings' recaps (modules/recording/writers/day_recap_write.go): one recording's notes or recap a run, and the day's push
 		// at its recap time; appends that finished an hour wake it.
-		&Lane{name: "recap", run: func(ctx context.Context, e *kb.Engine) { e.RecordingProvider().WriteDayRecaps(ctx, 1) }},
+		&Lane{name: "recap", heavy: true, run: func(ctx context.Context, e *kb.Engine) { e.RecordingProvider().WriteDayRecaps(ctx, 1) }},
 		&Lane{name: "index", run: func(ctx context.Context, e *kb.Engine) { c.kbIndexLane(ctx, e, indexed) }},
 	)
 }
@@ -190,7 +222,21 @@ type kbIndexRuns struct {
 // error names at most a file of the index: never a file of the archive, never a word.
 func (c *Component) kbIndexLane(ctx context.Context, e *kb.Engine, r *kbIndexRuns) bool {
 	since := time.Since(r.last)
-	if since < r.wait || since < kbIndexEvery && !e.Store.SearchIndexWanted() {
+	if since < r.wait {
+		return false
+	}
+	wanted := e.Store.SearchIndexWanted()
+	if !wanted && since < kbIndexEvery {
+		return false // before the least ordinary interval; no host sample needed on every kick
+	}
+	policy := c.kbPolicy(e)
+	// A search already in flight, recent foreground reads or current host pressure stop a run before it stats the
+	// archive. A first build/purge also waits for the stable-quiet window: it is the heaviest scan of all. The run
+	// stays due and no failure backoff is recorded for this deferral.
+	if policy.yieldIndex || wanted && policy.restricted {
+		return false
+	}
+	if !wanted && since < policy.indexEvery {
 		return false
 	}
 	stats, err := e.UpdateSearchIndex(ctx)
@@ -214,8 +260,8 @@ func (c *Component) kbIndexLane(ctx context.Context, e *kb.Engine, r *kbIndexRun
 		}
 		r.wait, r.failed, r.said = 0, 0, ""
 		if stats.Rebuilt || stats.Read >= kbIndexSayFiles || stats.Took >= kbIndexSayTook {
-			c.host.Logf("kb: search index: read %d of %d file(s) in %s (waiting %d, dropped %d, merged %v, started again %v)",
-				stats.Read, stats.Files, stats.Took.Round(time.Millisecond), stats.Waiting, stats.Dropped, stats.Merged, stats.Rebuilt)
+			c.host.Logf("kb: search index: read %d of %d file(s) in %s (waiting %d, dropped %d, merged %v, started again %v, yielded %s)",
+				stats.Read, stats.Files, stats.Took.Round(time.Millisecond), stats.Waiting, stats.Dropped, stats.Merged, stats.Rebuilt, stats.Yielded.Round(time.Millisecond))
 		}
 	}
 	return true

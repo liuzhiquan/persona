@@ -149,11 +149,14 @@ export function WorkbenchInspector({ controller }: WorkbenchInspectorProps) {
             data-testid="uil-inspector-selected-item"
             data-selected-item={selection.itemId}
           >
-            <Icon name={selectedItemDef.item.icon} size={12} stroke={1.9} className="shrink-0 text-accent-ink" />
-            <span className="uil-inspector-selected-name">{t(selectedItemDef.item.titleKey)}</span>
+            <Icon name={selectedItemDef.item.icon} size={13} stroke={1.9} className="mt-0.5 shrink-0 text-accent-ink" />
+            <div className="uil-inspector-selected-copy">
+              <span className="uil-inspector-selected-name">{t(selectedItemDef.item.titleKey)}</span>
+              <span className="uil-inspector-selected-desc">{t(selectedItemDef.item.descKey)}</span>
+            </div>
             <button
               type="button"
-              className="uil-float-close"
+              className="uil-float-close shrink-0"
               aria-label={t("settings-ui-layout.selection_clear_item")}
               onClick={() => selectControl(activeRegionId, null, { surface: "inspector" })}
             >

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/extension/host"
 	"github.com/nwverse/persona/server/internal/kb"
@@ -26,12 +27,24 @@ type capturePrivateRouteProvider interface {
 // A missing provider (notably a build without the recording module) keeps the historical behavior. Individual listen
 // failures are logged and leave the other Manager functionality untouched; no recording traffic is enabled here.
 func (h *Manager) startRecordingBridges() {
-	if h == nil || h.opts.RecordingCapture == nil {
+	if h == nil {
 		return
 	}
-	provider, ok := h.opts.RecordingCapture().(captureHostProvider)
+	var raw any
+	if h.opts.RecordingBridge != nil {
+		raw = h.opts.RecordingBridge()
+	} else if h.opts.RecordingCapture != nil {
+		raw = h.opts.RecordingCapture()
+	}
+	if raw == nil {
+		return
+	}
+	provider, ok := raw.(captureHostProvider)
 	if !ok || provider == nil {
 		return
+	}
+	if admission, ok := raw.(interface{ EnterAudioStream() (func(), bool) }); ok {
+		h.opts.AudioStreamAdmission = admission.EnterAudioStream
 	}
 	if h.opts.TranscriptionBridgeTarget == nil {
 		h.opts.TranscriptionBridgeTarget = provider.HostTranscriptionTarget
@@ -53,6 +66,7 @@ func (h *Manager) startRecordingBridges() {
 		h.logf("recording session bridge: %v", err)
 		return
 	}
+	h.installSessionC5c2(session, provider)
 	if routes, ok := provider.(capturePrivateRouteProvider); ok {
 		prefix, handler := routes.HostSessionHandler()
 		session.mountAuthenticated(prefix, handler)
@@ -146,6 +160,14 @@ func (d *recordingAudioDispatcher) AudioAppend(id string, from int64, pcm []byte
 	return backend.AudioAppend(id, from, pcm)
 }
 
+func (d *recordingAudioDispatcher) AudioAppendDayFirstChunk(id string, from int64, pcm []byte, now time.Time) (kb.AudioRangeState, error) {
+	backend, err := d.backend()
+	if err != nil {
+		return kb.AudioRangeState{}, err
+	}
+	return backend.AudioAppendDayFirstChunk(id, from, pcm, now)
+}
+
 func (d *recordingAudioDispatcher) AudioSync(id string) (kb.AudioRangeState, error) {
 	backend, err := d.backend()
 	if err != nil {
@@ -160,6 +182,14 @@ func (d *recordingAudioDispatcher) AudioPutRange(id string, from int64, pcm []by
 		return kb.AudioRangeState{}, err
 	}
 	return backend.AudioPutRange(id, from, pcm)
+}
+
+func (d *recordingAudioDispatcher) AudioPutRangeDayFirstChunk(id string, from int64, pcm []byte, now time.Time) (kb.AudioRangeState, error) {
+	backend, err := d.backend()
+	if err != nil {
+		return kb.AudioRangeState{}, err
+	}
+	return backend.AudioPutRangeDayFirstChunk(id, from, pcm, now)
 }
 
 func (d *recordingAudioDispatcher) AudioReadRange(id string, from, maxBytes int64) (kb.AudioRangeRead, error) {

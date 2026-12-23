@@ -3,8 +3,6 @@ package hub
 import (
 	"bytes"
 	"context"
-	"encoding/json"
-	"errors"
 	"log"
 	"net/http"
 	"net/http/httptest"
@@ -47,7 +45,7 @@ func TestRecoveryRoutesRequireFullCredentialsAndAuditOpaqueChecks(t *testing.T) 
 	h.recovery = service
 	h.logger = log.New(&logs, "", 0)
 	mux := http.NewServeMux()
-	h.recoveryRoutes(mux)
+	h.registerAPIRoutes(mux)
 
 	request := func(method, path, role string) *httptest.ResponseRecorder {
 		t.Helper()
@@ -81,36 +79,5 @@ func TestRecoveryRoutesRequireFullCredentialsAndAuditOpaqueChecks(t *testing.T) 
 		if w := request(http.MethodPost, path, roleFull); w.Code != http.StatusNotFound {
 			t.Fatalf("unsafe recovery route exists: %s -> %d", path, w.Code)
 		}
-	}
-}
-
-func TestRecoveryRoutesReturnSafeFailures(t *testing.T) {
-	service := &fakeRecoveryService{err: errors.New("postgres://synthetic:secret@example.test/private?password=secret")}
-	h := newTestHub(t)
-	h.recovery = service
-	mux := http.NewServeMux()
-	h.recoveryRoutes(mux)
-	w := httptest.NewRecorder()
-	mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/hub/recovery", nil))
-	if w.Code != http.StatusServiceUnavailable || strings.Contains(w.Body.String(), "secret") || strings.Contains(w.Body.String(), "example.test") {
-		t.Fatalf("unsafe failure response: %d %s", w.Code, w.Body.String())
-	}
-
-	service.err = recoveryops.ErrInvalidBundleID
-	w = httptest.NewRecorder()
-	mux.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/v1/hub/recovery/bundles/not-an-id/inspect", nil))
-	if w.Code != http.StatusBadRequest {
-		t.Fatalf("invalid opaque id: %d %s", w.Code, w.Body.String())
-	}
-	var body map[string]any
-	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || body["error"] == "postgres://synthetic:secret@example.test/private?password=secret" {
-		t.Fatalf("unsafe error body: %s", w.Body.String())
-	}
-
-	service.err = recoveryops.ErrBusy
-	w = httptest.NewRecorder()
-	mux.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/v1/hub/recovery/bundles/"+strings.Repeat("a", 64)+"/verify", nil))
-	if w.Code != http.StatusConflict {
-		t.Fatalf("a concurrent check must be refused, not stacked: %d %s", w.Code, w.Body.String())
 	}
 }

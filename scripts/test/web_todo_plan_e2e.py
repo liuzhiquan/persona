@@ -34,7 +34,8 @@ def run(browser, base, hub, token, size, theme, shots):
     tag = f"{size}/{theme}"
     day = (datetime.date.today() + datetime.timedelta(days=2)).isoformat()
     remind = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=18)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    # Fixture write follows the active domain (Core /tasks when MOCK_CORE_TASKS=1, else legacy /todos).
+    # Fixture write follows the active domain: Core /tasks for an AI task, the personal module item route for a
+    # Personal To-do, or legacy /todos on an N-1 hub (todo_item_path resolves which).
     call(hub, token, "PATCH", todo_item_path(hub, token, NAS), {"due_date": day, "remind_at": remind, "priority": "high"})
     ctx = browser.new_context(viewport=SIZES[size], device_scale_factor=2, has_touch=size == "narrow", locale="zh-CN",
                               color_scheme=theme)

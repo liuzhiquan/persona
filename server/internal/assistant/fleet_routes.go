@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
 	"net/http"
 	"slices"
 	"strings"
@@ -116,7 +117,7 @@ func (s *Service) fleetHandler(next http.Handler) http.Handler {
 				apierr.WriteCode(w, http.StatusForbidden, proto.CodeSecretRunEnvElsewhere, err)
 			case errors.Is(err, errNotPending):
 				s.writeEnded(r.Context(), w, id, res, err, r.Header.Get(RoleHeader) == roleExtension)
-			case errors.Is(err, errInvalidElicitation), errors.Is(err, errInvalidQuestionCancel), errors.Is(err, errInvalidEditedAnswer),
+			case errors.Is(err, errInvalidElicitation), errors.Is(err, cardanswer.ErrInvalidQuestionCancel), errors.Is(err, errInvalidEditedAnswer),
 				errors.Is(err, errInvalidSenderSelection), errors.Is(err, cardanswer.ErrMissingAllow), errors.Is(err, cardanswer.ErrMissingApprove), errors.Is(err, errMissingInteractionField):
 				apierr.Write(w, http.StatusBadRequest, err)
 			default:
@@ -154,7 +155,7 @@ func (s *Service) fleetHandler(next http.Handler) http.Handler {
 			apierr.Write(w, http.StatusBadRequest, err)
 			return
 		}
-		if err := s.clarifyAt(r.Context(), r.PathValue("id"), in.Text, strings.TrimSpace(in.ClientMsgID), nil, expected); err != nil {
+		if err := clarifyFlow.ClarifyAt(clarifyPortFor(s), r.Context(), r.PathValue("id"), in.Text, strings.TrimSpace(in.ClientMsgID), nil, expected); err != nil {
 			switch {
 			case errors.Is(err, errClarifyUnavailable):
 				apierr.Write(w, http.StatusGone, err)
@@ -323,7 +324,7 @@ func (s *Service) localFleetDeviceCall(ctx context.Context, p DeviceCall) (json.
 			return nil, true, err
 		}
 		if ok {
-			s.nameAgentRow(m.ID, &sess)
+			s.agentNaming().NameRow(m.ID, &sess)
 			// The node fills in no unified state: the callers that ask whether it works or waits for the user
 			// (sessionBusy, waitTurnEnd, a repair's end) read the manager's, as the lists have it.
 			if d, found := s.decoratedSession(m.ID, a.SessionID); found {
@@ -471,8 +472,10 @@ func (s *Service) channelResolveAt(ctx context.Context, ch, id string, r proto.R
 	}
 	s.questions.mu.Unlock()
 	s.fleet.mu.Lock()
-	if sf := preparedSourceFacts(s.fleet.interactions[id]); sf != "" {
-		sourceFacts = sf
+	if p := s.fleet.interactions[id]; p != nil {
+		if sf := approvaldurable.SourceFacts(p.prepared); sf != "" {
+			sourceFacts = sf
+		}
 	}
 	s.fleet.mu.Unlock()
 	if err := outboundvoice.ValidateVoiceGateResolution(ix, r, sourceFacts); err != nil {
@@ -525,7 +528,7 @@ func (s *Service) channelClarify(ctx context.Context, ch, id, text, clientMsgID,
 }
 
 func (s *Service) channelClarifyAt(ctx context.Context, ch, id, text, clientMsgID, action string, origin *approvaldurable.ClarificationOrigin, expected *time.Time) (any, error) {
-	if err := validateClarifyQuestion(text); err != nil {
+	if err := cardpolicy.ValidateClarifyQuestion(text); err != nil {
 		return nil, err
 	}
 	id = strings.TrimSpace(id)
@@ -558,9 +561,9 @@ func (s *Service) channelClarifyAt(ctx context.Context, ch, id, text, clientMsgI
 	}
 	var err error
 	if expected == nil {
-		err = s.clarify(ctx, id, text, clientMsgID, origin)
+		err = clarifyFlow.ClarifyAt(clarifyPortFor(s), ctx, id, text, clientMsgID, origin, nil)
 	} else {
-		err = s.clarifyAt(ctx, id, text, clientMsgID, origin, expected)
+		err = clarifyFlow.ClarifyAt(clarifyPortFor(s), ctx, id, text, clientMsgID, origin, expected)
 	}
 	if err != nil {
 		if errors.Is(err, errClarifyUnavailable) {

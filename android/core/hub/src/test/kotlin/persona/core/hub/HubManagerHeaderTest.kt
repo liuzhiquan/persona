@@ -132,10 +132,14 @@ class HubManagerHeaderTest {
         fun answer(body: String) = okhttp3.Response.Builder().request(Request.Builder().url("https://example.com/").build())
             .protocol(okhttp3.Protocol.HTTP_1_1).code(200).message("OK").body(body.toResponseBody()).build()
         AssistantManagerChoice.choose("hub", "m-3", "assistant")
+        var createNumber = 0
         val api = HttpTasksApi({ path, method, _ ->
             when {
                 method == "GET" -> answer("""{"todos":[{"id":"t1","title":"a","manager":"assistant"},{"id":"t2","title":"b","manager":"m-3"},{"id":"t3","title":"c"}]}""")
-                method == "POST" && path.endsWith("/todos") -> answer("""{"todo":{"id":"t9","title":"new"}}""")
+                method == "POST" && (path.endsWith("/tasks") || path.endsWith("/todos")) -> {
+                    createNumber++
+                    answer("""{"task":{"id":"t${8 + createNumber}","title":"new"}}""")
+                }
                 else -> answer("""{"todo":{"id":"t2","title":"b2"}}""")
             }
         })
@@ -145,13 +149,17 @@ class HubManagerHeaderTest {
         // an answer about one comes back unstamped: it keeps its list's manager
         assertEquals("m-3", api.patchTodo("t2", title = "b2").manager)
         // a new one is the current assistant's
-        assertEquals("m-3", api.createTodo("new").manager)
-        assertEquals("m-3", AssistantManagerChoice.itemHeader(listOf("todos", "t9")))
+        val first = api.createTodo("new")
+        assertEquals("t9", first.id)
+        assertEquals("m-3", first.manager)
+        assertEquals("m-3", AssistantManagerChoice.itemHeader(listOf("todos", first.id)))
         // one made for an agent of another assistant is that one's (the default's: none), whichever is current
-        assertEquals("m-2", withContext(RequestManager("m-2")) { api.createTodo("new") }.manager)
-        assertEquals("m-2", AssistantManagerChoice.itemHeader(listOf("todos", "t9")))
-        assertNull(withContext(RequestManager("")) { api.createTodo("new") }.manager)
-        assertNull(AssistantManagerChoice.itemHeader(listOf("todos", "t9")))
+        val second = withContext(RequestManager("m-2")) { api.createTodo("new") }
+        assertEquals("m-2", second.manager)
+        assertEquals("m-2", AssistantManagerChoice.itemHeader(listOf("todos", second.id)))
+        val third = withContext(RequestManager("")) { api.createTodo("new") }
+        assertNull(third.manager)
+        assertNull(AssistantManagerChoice.itemHeader(listOf("todos", third.id)))
     }
 
     @Test fun assistantPaths() {

@@ -988,6 +988,28 @@
         "revision": 3
       },
       {
+        "can_disable": true,
+        "category_id": "inbox.triage",
+        "effective": {"effort": "off", "model": "claude-sonnet-5-5", "provider": "launcher.screening"},
+        "fields": ["provider", "model", "effort"],
+        "group": "Sorting",
+        "id": "overview.outline",
+        "inheritance": {
+          "kind": "child",
+          "model_state": "inherited",
+          "overridden_fields": [],
+          "parent_id": "inbox.triage",
+          "root_id": "kb"
+        },
+        "kind": "api",
+        "machine_id": "server",
+        "name": "Overview question outline",
+        "override": {},
+        "parent": "inbox.triage",
+        "provider_ids": ["launcher.screening", "launcher.shared", "launcher.claude"],
+        "revision": 0
+      },
+      {
         "category_id": "inbox.triage",
         "effective": {"effort": "high", "model": "claude-sonnet-5-5", "provider": "launcher.screening"},
         "fields": ["provider", "model", "effort"],
@@ -1597,6 +1619,58 @@
         "revision": 3
       },
       {
+        "category_id": "assistant",
+        "effective": {
+          "model": "gemini-pro-orchestrator",
+          "orchestrator": {"executor": "gemini-executor", "planner": "gemini-planner"},
+          "provider": "launcher.shared"
+        },
+        "fields": ["provider", "model", "effort", "permission_mode"],
+        "group": "Main chat",
+        "id": "schedule.default",
+        "inheritance": {
+          "kind": "child",
+          "model_state": "inherited",
+          "overridden_fields": [],
+          "parent_id": "assistant",
+          "root_id": "assistant"
+        },
+        "kind": "launcher",
+        "launch": "headless",
+        "machine_id": "server",
+        "name": "Scheduled follow-ups and routines",
+        "override": {},
+        "parent": "assistant",
+        "provider_ids": ["launcher.screening", "launcher.claude"],
+        "revision": 0
+      },
+      {
+        "category_id": "assistant",
+        "effective": {
+          "model": "gemini-pro-orchestrator",
+          "orchestrator": {"executor": "gemini-executor", "planner": "gemini-planner"},
+          "provider": "launcher.shared"
+        },
+        "fields": ["provider", "model", "effort", "permission_mode"],
+        "group": "Main chat",
+        "id": "health.workout",
+        "inheritance": {
+          "kind": "child",
+          "model_state": "inherited",
+          "overridden_fields": [],
+          "parent_id": "assistant",
+          "root_id": "assistant"
+        },
+        "kind": "launcher",
+        "launch": "headless",
+        "machine_id": "server",
+        "name": "Post-workout analysis",
+        "override": {},
+        "parent": "assistant",
+        "provider_ids": ["launcher.screening", "launcher.claude"],
+        "revision": 0
+      },
+      {
         "effective": {"model": "speech-custom", "provider": "plugin.fixture-voice"},
         "fields": ["provider", "model"],
         "group": "Extensions",
@@ -1644,7 +1718,7 @@
           "kind": "child",
           "model_state": "overridden",
           "overridden_fields": ["model"],
-          "parent_id": "assistant",
+          "parent_id": "schedule.default",
           "reset": {
             "compatible": false,
             "effective_resolved": {
@@ -1655,7 +1729,7 @@
             },
             "reason": "The default cannot run this conversation in the background on its assigned computer.",
             "reason_code": "headless_launcher_unsupported",
-            "target_id": "assistant",
+            "target_id": "schedule.default",
             "target_kind": "purpose"
           },
           "root_id": "assistant"
@@ -1665,7 +1739,7 @@
         "machine_id": "server",
         "name": "早报",
         "override": {"model": "gemini-morning"},
-        "parent": "assistant",
+        "parent": "schedule.default",
         "provider_ids": ["launcher.screening", "launcher.claude"],
         "revision": 3
       }

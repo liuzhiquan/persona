@@ -25,6 +25,7 @@ import { setSidebarCollapsed } from "../lib/layout";
 import { setPageShown } from "../lib/sidebar-pages";
 import { BUILTIN_PAGE_COLORS, setSidebarIconMode } from "../lib/sidebar-icons";
 import { reset } from "../lib/store";
+import { optInModules } from "../test/opt-in-modules";
 import { NavGrid, Sidebar, SidebarRail, useNavPages } from "./shell/navigation/Sidebar";
 // the health module, when this run has it (the core-only lane, #13932, runs with no module)
 const HEALTH = MODULES.some((m) => m.id === "health");
@@ -53,6 +54,7 @@ function DrawerPages({ active = "home" }: { active?: string }) {
 }
 
 beforeEach(() => {
+  optInModules("health");
   localStorage.clear();
   // More open, so the pages waiting under it (Health, the extensions' pages) are drawn, in the list and on the rail
   localStorage.setItem("fold:pages:more", "0");

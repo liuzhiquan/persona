@@ -17,16 +17,17 @@ import type { PublicPlacements } from "../../../lib/ui-placements-client";
 import { placementOrderEdits, type UIPlacementEdit } from "../../../lib/ui-placements-edits";
 import {
   uIPlacementID,
-  uIPlacementRegionID,
   uIPlacementSlotID,
   type UIPlacementID,
   type UIPlacementScope,
 } from "../../../lib/ui-placements-wire";
 import type { IconName } from "../../../ui/icons";
+import { normalizeComposerSlot } from "../../chat/composer-layout/resolve";
 import { COMPOSER_ACTIONS_REGION } from "../../chat/composer-actions-placements";
 import { COMPOSER_STATUS_BAR_REGION } from "../../chat/composer-status-bar-placements";
 import {
   buildEntryDestinationOps,
+  targetRegionIdForEntry,
   type ComposerDestination,
   type ResolvedWorkbenchItem,
   type ResolvedWorkbenchRegion,
@@ -171,7 +172,7 @@ export function legalComposerDropTargets(
     entry.source === "protected" ||
     entry.source === "bundled" ||
     entry.item.visibilityLocked ||
-    entry.item.id === "core/composer.open-attachments"
+    (entry.item.id === "core/composer.open-attachments" && !(entry.entryChoices?.slots?.length))
   ) {
     return legal;
   }
@@ -180,7 +181,13 @@ export function legalComposerDropTargets(
     const allowVis = (vis: "pinned" | "more" | "hidden") =>
       !choices.visibilities || choices.visibilities.includes(vis);
     if (allowVis("pinned")) {
-      if (choices.slots?.includes(uIPlacementSlotID("in-composer"))) legal.add("in-composer");
+      const hasLeft = Boolean(choices.slots?.includes(uIPlacementSlotID("in-composer-left")));
+      const hasRight = Boolean(choices.slots?.includes(uIPlacementSlotID("in-composer-right")));
+      if (hasLeft) legal.add("in-composer-left");
+      if (hasRight) legal.add("in-composer-right");
+      if (!hasLeft && !hasRight && choices.slots?.includes(uIPlacementSlotID("in-composer"))) {
+        legal.add("in-composer");
+      }
       if (choices.slots?.includes(uIPlacementSlotID("bottom-bar"))) legal.add("bottom-bar");
     }
     if (allowVis("more")) legal.add("more");
@@ -193,7 +200,7 @@ export function legalComposerDropTargets(
     return legal;
   }
   // Standard composer action without cross-slot choices: can reorder in its native slot or move to + / hidden.
-  legal.add(entry.slot === "bottom-bar" ? "bottom-bar" : "in-composer");
+  legal.add(entry.slot === "bottom-bar" ? "bottom-bar" : normalizeComposerSlot(entry.item.id, entry.slot));
   legal.add("more");
   legal.add("hidden");
   return legal;
@@ -238,7 +245,7 @@ export function buildCanvasComposerDropOps(
   const legal = legalComposerDropTargets(entry, region.region.id);
   if (!legal.has(request.destination)) return [];
 
-  const regionId = uIPlacementRegionID(region.region.id);
+  const regionId = targetRegionIdForEntry(region.region.id, entry.item);
   const fromPid = uIPlacementID(entry.item.id);
 
   // Moving to `+` menu (`more`) or explicit Hide (`hidden`) preserves existing `slot` untouched.
@@ -260,7 +267,7 @@ export function buildCanvasComposerDropOps(
     return ops;
   }
 
-  // Destination is `in-composer` or `bottom-bar`.
+  // Destination is `in-composer-left`, `in-composer-right`, `in-composer`, or `bottom-bar`.
   const adoptIds = new Set<UIPlacementID>();
   const nonAdoptOps: UIPlacementEdit[] = [];
 
@@ -282,24 +289,28 @@ export function buildCanvasComposerDropOps(
     }
   }
 
-  // Optional intra-slot reorder or positioned cross-slot insertion.
+  // Optional intra-slot reorder or positioned cross-slot insertion (only when anchor belongs to the same server region).
   if (request.anchorItemId && request.anchorItemId !== entry.item.id) {
-    const anchorPid = uIPlacementID(request.anchorItemId);
-    const { order, adoptable } = reorderableOrderOf(region);
-    const pending = new Set<UIPlacementID>(adoptable);
-    const participants = order.filter((id) => !pending.has(id) || id === fromPid || id === anchorPid);
-    const pos = request.position ?? "before";
-    const desired = reorderedWithAnchor(participants, fromPid, anchorPid, pos);
-    if (desired.length > 0) {
-      if (pending.has(fromPid)) adoptIds.add(fromPid);
-      if (pending.has(anchorPid)) adoptIds.add(anchorPid);
-      const nextIdx = desired.indexOf(fromPid) + 1;
-      const beforePid = desired[nextIdx];
-      if (beforePid) {
-        nonAdoptOps.push({ op: "move_before", target: { region_id: regionId, id: fromPid }, before_id: beforePid });
-      } else {
-        const liveOrder = participants.filter((id) => !pending.has(id));
-        nonAdoptOps.push(...placementOrderEdits(regionId, liveOrder, desired));
+    const anchorEntry = region.items.find((item) => item.item.id === request.anchorItemId);
+    const anchorRegionId = anchorEntry ? targetRegionIdForEntry(region.region.id, anchorEntry.item) : undefined;
+    if (anchorRegionId === regionId) {
+      const anchorPid = uIPlacementID(request.anchorItemId);
+      const { order, adoptable } = reorderableOrderOf(region);
+      const pending = new Set<UIPlacementID>(adoptable);
+      const participants = order.filter((id) => !pending.has(id) || id === fromPid || id === anchorPid);
+      const pos = request.position ?? "before";
+      const desired = reorderedWithAnchor(participants, fromPid, anchorPid, pos);
+      if (desired.length > 0) {
+        if (pending.has(fromPid)) adoptIds.add(fromPid);
+        if (pending.has(anchorPid)) adoptIds.add(anchorPid);
+        const nextIdx = desired.indexOf(fromPid) + 1;
+        const beforePid = desired[nextIdx];
+        if (beforePid) {
+          nonAdoptOps.push({ op: "move_before", target: { region_id: regionId, id: fromPid }, before_id: beforePid });
+        } else {
+          const liveOrder = participants.filter((id) => !pending.has(id));
+          nonAdoptOps.push(...placementOrderEdits(regionId, liveOrder, desired));
+        }
       }
     }
   }
@@ -340,7 +351,7 @@ export interface CanvasDragContextValue {
   wasRecentlyDragging: () => boolean;
   cancelDrag: () => void;
   stepOrder: (entryId: string, direction: -1 | 1) => void;
-  switchSlot: (entryId: string, slot: "in-composer" | "bottom-bar") => void;
+  switchSlot: (entryId: string, slot: "in-composer-left" | "in-composer-right" | "in-composer" | "bottom-bar") => void;
   moveToDestination: (entryId: string, dest: ComposerDropZone) => void;
 }
 
@@ -399,12 +410,18 @@ function resolveHoverTarget(
 ): CanvasDragHoverTarget | null {
   if (!stageEl) return null;
 
-  // 1. Check exact sibling items inside legal dock slots (`in-composer` / `bottom-bar`) for before/after insertion.
+  // 1. Check exact sibling items inside legal dock slots (`in-composer-left` / `in-composer-right` / `bottom-bar`) for before/after insertion.
   const itemEls = stageEl.querySelectorAll<HTMLElement>("[data-composer-drop-item]");
   for (const el of itemEls) {
     const itemId = el.getAttribute("data-composer-drop-item");
-    const zone = el.getAttribute("data-composer-drop-parent") as ComposerDropZone | null;
-    if (!itemId || itemId === draggedEntryId || !zone || !legalZones.has(zone)) continue;
+    const rawZone = el.getAttribute("data-composer-drop-parent") as ComposerDropZone | null;
+    if (!itemId || itemId === draggedEntryId || !rawZone) continue;
+    const zone: ComposerDropZone | null = legalZones.has(rawZone)
+      ? rawZone
+      : (rawZone === "in-composer-left" || rawZone === "in-composer-right") && legalZones.has("in-composer")
+        ? "in-composer"
+        : null;
+    if (!zone) continue;
     const rect = el.getBoundingClientRect();
     if (pointInRect(clientX, clientY, rect, 4)) {
       const position: "before" | "after" = clientX < rect.left + rect.width / 2 ? "before" : "after";
@@ -413,10 +430,21 @@ function resolveHoverTarget(
   }
 
   // 2. Check priority drop zones: `+` overflow (`more`), explicit Hide (`hidden`), then dock slots.
-  const zonePriority: readonly ComposerDropZone[] = ["more", "hidden", "in-composer", "bottom-bar"];
+  const zonePriority: readonly ComposerDropZone[] = [
+    "more",
+    "hidden",
+    "in-composer-left",
+    "in-composer-right",
+    "in-composer",
+    "bottom-bar",
+  ];
   for (const zone of zonePriority) {
     if (!legalZones.has(zone)) continue;
-    const zoneEls = stageEl.querySelectorAll<HTMLElement>(`[data-composer-drop-zone="${zone}"]`);
+    const selector =
+      zone === "in-composer"
+        ? '[data-composer-drop-zone="in-composer"], [data-composer-drop-zone="in-composer-right"], [data-composer-drop-zone="in-composer-left"]'
+        : `[data-composer-drop-zone="${zone}"]`;
+    const zoneEls = stageEl.querySelectorAll<HTMLElement>(selector);
     for (const el of zoneEls) {
       const rect = el.getBoundingClientRect();
       if (pointInRect(clientX, clientY, rect, DROP_ZONE_PAD_PX)) {
@@ -434,7 +462,7 @@ export interface UseCanvasDragOptions {
   onDragStart?: () => void;
   onDrop?: (request: CanvasComposerDropRequest) => void;
   onStepOrder?: (entryId: string, direction: -1 | 1) => void;
-  onSwitchSlot?: (entryId: string, slot: "in-composer" | "bottom-bar") => void;
+  onSwitchSlot?: (entryId: string, slot: "in-composer-left" | "in-composer-right" | "in-composer" | "bottom-bar") => void;
   onMoveToDestination?: (entryId: string, dest: ComposerDropZone) => void;
 }
 
@@ -712,7 +740,7 @@ export function useCanvasDrag({
     latestRef.current.onStepOrder?.(entryId, direction);
   }, []);
 
-  const switchSlot = useCallback((entryId: string, slot: "in-composer" | "bottom-bar") => {
+  const switchSlot = useCallback((entryId: string, slot: "in-composer-left" | "in-composer-right" | "in-composer" | "bottom-bar") => {
     latestRef.current.onSwitchSlot?.(entryId, slot);
   }, []);
 

@@ -19,11 +19,12 @@ import (
 // Mac comes from changed:
 //
 //   - the extension on with a Mac picked: that Mac;
-//   - else manager.json's imessage.machine until it is migrated;
+//   - else manager.json's imessage.machine until the untouched built-in shell is migrated;
 //   - else no connector.
 //
 // hub.json's value moves into the extension once (migrateIMessage), marked so a Mac the user turns off later is not
-// put back. A move that cannot be made is logged and the connector goes on with hub.json's: iMessage is never cut off.
+// put back. An owner-off row stays off even if that marker write fails; a move that cannot be made for an untouched
+// row is logged and the connector goes on with hub.json's, so migration trouble alone does not cut iMessage off.
 // The Mac's node answers over plugin.node.call {id: imessage} when it says it has the built-in program, by the old
 // connector.* names when it does not (Machine.callBuiltinProgram).
 
@@ -98,11 +99,22 @@ func (h *Manager) imessageMachine(row *extension.Extension) string {
 	return machine
 }
 
+// imessageExplicitlyDisabled reports whether a saved built-in row records an owner's switch or settings write while
+// off. The untouched shell created at registration has no revision; migrateIMessage may still move the legacy Mac
+// into it. Once a revision exists, the off switch is the owner's decision and the migration marker is only a repeat-
+// protection optimization, never permission to fall back to manager.json.
+func imessageExplicitlyDisabled(row *extension.Extension) bool {
+	return row != nil && !row.Record.Enabled && !row.Record.UpdatedAt.IsZero()
+}
+
 func (h *Manager) imessageSelection(row *extension.Extension) (machine string, legacy bool) {
 	if row != nil && row.Record.Enabled {
 		if machine := imessageRowPickedMac(row); machine != "" {
 			return machine, false
 		}
+	}
+	if imessageExplicitlyDisabled(row) {
+		return "", false
 	}
 	if row != nil && row.Record.Source != extension.SourceBuiltin || !h.cfg.IMessage.Configured() {
 		return "", false
@@ -119,40 +131,109 @@ func (h *Manager) imessageSelection(row *extension.Extension) (machine string, l
 	return h.cfg.IMessage.Machine, true
 }
 
-// migrateIMessage moves manager.json's imessage.machine into the extension, once: the Mac's id in its settings, the
-// extension on. Nothing is moved when the extension already has a Mac. A name that matches no machine, or a write
-// that fails, is logged and tried again at the next start; meanwhile the connector reads hub.json's.
+// imessageMigrationMachineID resolves the legacy manager.json choice to one Darwin machine of this hub. An exact
+// machine id wins over every alias; without one, the normalized id, name, SSH host and reported hostname may name
+// exactly one machine. A missing, ambiguous or non-Darwin match returns "" and the caller keeps reading the old
+// choice instead of guessing another Mac.
+func (h *Manager) imessageMigrationMachineID(typed string) string {
+	type match struct {
+		id     string
+		system string
+	}
+	machines := h.machinesNow()
+	info := func(m *Machine) match {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		return match{id: m.config().ID, system: m.info.OS}
+	}
+	var exact []match
+	for _, m := range machines {
+		if m.config().ID == typed {
+			exact = append(exact, info(m))
+		}
+	}
+	if len(exact) != 0 {
+		for _, m := range exact {
+			if m.id != exact[0].id || m.system != "darwin" {
+				return ""
+			}
+		}
+		return exact[0].id
+	}
+	key := machineKey(typed)
+	var found *match
+	for _, m := range machines {
+		cfg := m.config()
+		m.mu.Lock()
+		host, system := m.info.Hostname, m.info.OS
+		m.mu.Unlock()
+		names := []string{cfg.ID, cfg.Name, cfg.SSHHost, host}
+		if !slices.ContainsFunc(names, func(name string) bool { return name != "" && machineKey(name) == key }) {
+			continue
+		}
+		got := match{id: cfg.ID, system: system}
+		if found != nil && found.id != got.id {
+			return "" // several machines answer to this alias: not this one's to guess
+		}
+		copy := got
+		found = &copy
+	}
+	if found == nil || found.system != "darwin" {
+		return ""
+	}
+	return found.id
+}
+
+// migrateIMessage moves manager.json's imessage.machine into the extension once. The configuration and the enabled
+// switch commit in one registry write at the row revision read here, so a crash or a failed write cannot leave a
+// saved Mac that a later start mistakes for the owner's own choice while the extension is still off. The migrated
+// marker is only a repeat-protection optimization: after a lost marker write, the committed enabled row is recognized
+// as already selected and is never switched again. A row the owner already saved or switched off is left alone.
 func (h *Manager) migrateIMessage(ctx context.Context) {
 	im := h.cfg.IMessage
 	if !im.Configured() || h.store == nil || h.extensions == nil || h.extensions.reg == nil {
 		return
 	}
 	var done bool
-	if ok, err := h.store.Setting(ctx, imessageMigratedKey, &done); err == nil && ok && done {
+	ok, err := h.store.Setting(ctx, imessageMigratedKey, &done)
+	if err != nil {
+		h.logf("imessage: reading the migration marker failed; keeping manager.json's choice: %v", err)
+		return
+	}
+	if ok && done {
 		return
 	}
 	reg := h.extensions.reg
 	p := h.imessageRow()
-	if p == nil || p.Record.Source != extension.SourceBuiltin {
+	if p == nil || p.Record.Source != extension.SourceBuiltin || p.Problem != "" {
 		return
 	}
-	_, revision := reg.ConfigSnapshot(p)
 	if imessageRowPickedMac(p) != "" {
-		_ = h.store.PutSetting(ctx, imessageMigratedKey, true) // the user picked one already: theirs stands
+		// The owner picked one (or the atomic migration already committed): that choice stands, and a disabled row
+		// stays disabled. Only the idempotent marker is left to write.
+		if err := h.store.PutSetting(ctx, imessageMigratedKey, true); err != nil {
+			h.logf("imessage: marking the move done: %v", err)
+		}
 		return
 	}
-	id := h.machineIDFor(im.Machine)
+	if imessageExplicitlyDisabled(p) {
+		// A row with a saved revision and no Mac was already touched by its owner (including an explicit off switch).
+		// Never turn it on from the legacy value. Mark this settled so later starts do not reconsider it; selection
+		// keeps it off even if this marker write fails.
+		if err := h.store.PutSetting(ctx, imessageMigratedKey, true); err != nil {
+			h.logf("imessage: marking the owner's switch settled: %v", err)
+		}
+		return
+	}
+	id := h.imessageMigrationMachineID(im.Machine)
 	if id == "" {
-		h.logf("imessage: manager.json's imessage.machine names no machine of this hub; 信息 reads it from manager.json")
+		h.logf("imessage: manager.json's imessage.machine does not identify exactly one Darwin machine of this hub; 信息 reads it from manager.json")
 		return
 	}
 	raw, _ := json.Marshal(map[string]any{"machines": []string{id}})
-	if _, err := reg.SaveConfig(ctx, imessageExtensionID, raw, "hub", false, revision); err != nil {
+	_, revision := reg.ConfigSnapshot(p)
+	if _, err := reg.SaveConfigAndEnable(ctx, imessageExtensionID, raw, "hub", revision); err != nil {
 		h.logf("imessage: moving manager.json's machine into 设置 › 扩展 › 信息: %v; 信息 reads it from manager.json", err)
-		return
-	}
-	if err := reg.SetEnabled(ctx, imessageExtensionID, true, "hub"); err != nil {
-		h.logf("imessage: turning on 设置 › 扩展 › 信息: %v; 信息 reads it from manager.json", err)
 		return
 	}
 	if err := h.store.PutSetting(ctx, imessageMigratedKey, true); err != nil {

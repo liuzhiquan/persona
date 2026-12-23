@@ -366,13 +366,13 @@ func (b *inboxBook) escalate(since, now time.Time) []*inboxWrite {
 }
 
 func (b *inboxBook) escalateWithPolicy(since, now time.Time, policy replyPolicySpec, only ...inboxMove) []*inboxWrite {
-	return b.escalateWithPolicyAndDebounce(since, now, policy, nil, InboxAgentConfig{}, only...)
+	changed, _ := b.escalateWithPolicyAndDebounce(since, now, policy, nil, InboxAgentConfig{}, only...)
+	return changed
 }
 
-func (b *inboxBook) escalateWithPolicyAndDebounce(since, now time.Time, policy replyPolicySpec, rawPolicy *assistantwire.InboxReplyPolicyConfig, cfg InboxAgentConfig, only ...inboxMove) []*inboxWrite {
+func (b *inboxBook) escalateWithPolicyAndDebounce(since, now time.Time, policy replyPolicySpec, rawPolicy *assistantwire.InboxReplyPolicyConfig, cfg InboxAgentConfig, only ...inboxMove) (changed, taskWrites []*inboxWrite) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	var changed []*inboxWrite
 	for _, it := range b.items {
 		if len(only) > 0 && !slices.Contains(only, inboxMove{it.ID, it.Last}) {
 			continue
@@ -423,7 +423,13 @@ func (b *inboxBook) escalateWithPolicyAndDebounce(since, now time.Time, policy r
 		b.settle(w)
 		changed = append(changed, w)
 	}
-	return changed
+	taskWrites = changed
+	if legacyReplyPolicyConfig(rawPolicy) {
+		taskWrites = inboxreconcile.FilterReadyNotes(changed, func(w *inboxWrite) bool {
+			return replyPolicyQueuePending(w.it, rawPolicy) || replyPolicyQueueBlocked(w.it, rawPolicy)
+		})
+	}
+	return changed, taskWrites
 }
 
 // conversationsByEvent are the processing conversations by the event they were started for (their origin's ref),
@@ -1139,7 +1145,7 @@ func (s *Service) judgeInboxAssociation(ctx context.Context, it *InboxItem, task
 	language := answerLanguage(hello.Locale)
 	b.mu.Lock()
 	input := prompts.RenderInboxJudgeInput(prompts.InboxJudgeInput{Language: language, Summary: it.Summary, Item: b.promptItemIn(it, language), Tasks: tasks})
-	eventText := foldSpace(strings.Join([]string{it.Title, it.Preview, it.Context}, "\n"))
+	eventText := taskapp.FoldSpace(strings.Join([]string{it.Title, it.Preview, it.Context}, "\n"))
 	b.mu.Unlock()
 	system := prompts.RenderInboxJudge(prompts.InboxJudge{Language: language, Owner: inboxPromptOwner(hello),
 		Rules: s.inboxConfig(ctx).AgentRules, Routing: routing})
@@ -1158,8 +1164,8 @@ func (s *Service) judgeInboxAssociation(ctx context.Context, it *InboxItem, task
 		return "", "", false, err
 	}
 	id, conf, high, err := inboxreconcile.MatchJudgedTask(tasks, func(t prompts.InboxTask) string { return t.ID },
-		out.TaskID, out.Evidence, out.Confidence, foldSpace(out.EventEvidence), eventText, prs, routing, judgeEvidenceMin,
-		judgeEvidence,
+		out.TaskID, out.Evidence, out.Confidence, taskapp.FoldSpace(out.EventEvidence), eventText, prs, routing, judgeEvidenceMin,
+		taskapp.JudgeEvidence,
 		func(taskID, prKey string) bool { return s.inboxTaskDeliversPR(ctx, taskID, prKey) },
 		func(string) { s.logf("inbox: judge evidence rejected") })
 	j.Finish(err, "judged", strings.TrimSpace(out.TaskID) != "" && (id == "" || routing && conf == "high" && !high))

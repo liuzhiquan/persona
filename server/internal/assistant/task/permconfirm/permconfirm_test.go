@@ -192,6 +192,14 @@ func TestContinuationHelpersAndRetrySave(t *testing.T) {
 	if got, ok := permconfirm.FindContinuationDecision(rows, "t1", "dec1", "box", "s1", "ask:decision:", linked, scopeAt); !ok || got.ID != "dec1" {
 		t.Fatalf("FindContinuationDecision = %+v, %v", got, ok)
 	}
+	ordinaryCard := rows[0]
+	ordinaryCard.GrantsExecute = false
+	if got, ok := permconfirm.FindContinuationDecisionCard([]db.TodoDecisionRow{ordinaryCard}, "t1", "dec1", linked, scopeAt); !ok || got.ID != "dec1" {
+		t.Fatalf("FindContinuationDecisionCard = %+v, %v", got, ok)
+	}
+	if _, ok := permconfirm.FindContinuationDecision([]db.TodoDecisionRow{ordinaryCard}, "t1", "dec1", "box", "s1", "ask:decision:", linked, scopeAt); ok {
+		t.Fatal("ordinary card answer gained execute authorization")
+	}
 	if !permconfirm.ContinuationPermissionAllowed("plan", proto.ModeDefault, true, false, false, "box", "box", true, rows[0]) {
 		t.Fatal("approved continuation refused")
 	}
@@ -408,6 +416,178 @@ func TestWorkerPermissionAfterPlanApproval(t *testing.T) {
 		if permconfirm.MatchesWorkerMode(tc.mode, tc.capability, tc.actual, false) != tc.start ||
 			permconfirm.MatchesWorkerMode(tc.mode, tc.capability, tc.actual, true) != tc.live {
 			t.Errorf("unexpected mode check: %+v", tc)
+		}
+	}
+}
+
+func TestCheckLaunchParamsPinsWorkspaceAndMode(t *testing.T) {
+	const checkout, source = "/managed/checkout", "/repo"
+	target := &assistantwire.TaskPermissionPreview{Workspace: checkout, Effective: proto.ModeDefault}
+	params := map[string]any{"cwd": checkout, "permission_mode": proto.ModeDefault}
+	if err := permconfirm.CheckLaunchParams("", target, source, proto.ModeDefault, params); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ decision, cwd, mode string }{
+		{"decision", checkout, proto.ModeDefault}, // a decision also pins the original directory
+		{"", source, proto.ModeDefault},
+		{"", checkout + "/other", proto.ModeDefault},
+		{"", "", proto.ModeDefault},
+		{"", checkout, proto.ModeBypass},
+	} {
+		params["cwd"], params["permission_mode"] = tc.cwd, tc.mode
+		if err := permconfirm.CheckLaunchParams(tc.decision, target, source, proto.ModeDefault, params); !errors.Is(err, permconfirm.ErrExecutionPermissionChanged) {
+			t.Fatalf("accepted drift %+v: %v", tc, err)
+		}
+	}
+}
+
+func TestConfirmedWorktreeBinding(t *testing.T) {
+	const source, preview, checkout = "/repo", "/predicted", "/managed/checkout"
+	p := &assistantwire.TaskPermissionPreview{Machine: "box", Workspace: preview, Revision: "card", Effective: proto.ModeDefault}
+	ws := &assistantwire.TaskWorkspace{Mode: assistantwire.WorkspaceModeNew, Branch: "topic"}
+	r := &assistantwire.TaskWorkspaceResolved{Machine: "box", Path: preview, Branch: "topic"}
+	read := func(dir string) proto.RepositoryIdentity {
+		return proto.RepositoryIdentity{Version: 1, PathResolved: true, IsRepo: true, Cwd: dir, Root: dir, CommonDir: "/repo/.git", CommonDirFingerprint: "1:2"}
+	}
+	w := permconfirm.ReviewWorktree(p, source, ws, r, "", read)
+	refused := func(err error) {
+		t.Helper()
+		if !errors.Is(err, permconfirm.ErrExecutionPermissionChanged) {
+			t.Fatalf("expected permission conflict, got %v", err)
+		}
+	}
+	// Neither a path-only saved card nor a fresh proof for another directory is usable.
+	var old permconfirm.Worktree
+	if err := json.Unmarshal([]byte(`{"source":"/repo","preview":"/predicted","branch":"topic"}`), &old); err != nil {
+		t.Fatal(err)
+	}
+	_, err := old.Target(p, "box", source, ws, r)
+	refused(err)
+	refused(w.CheckEngineSource(source, func(string) proto.RepositoryIdentity { return read("/linked") }))
+	refused(w.CheckEngineSource(source, func(string) proto.RepositoryIdentity { return proto.RepositoryIdentity{} }))
+	target, err := w.Target(p, "box", source, ws, r)
+	if err != nil || target != p {
+		t.Fatalf("review: %+v, %v", target, err)
+	}
+	_, err = w.Target(p, "box", "/other", ws, r)
+	refused(err)
+	r.Path, r.Created = checkout, true
+	_, err = w.Target(p, "box", checkout, ws, r)
+	refused(err)
+	_, err = w.Admit(r, "other")
+	refused(err)
+	_, err = w.Admit(r, "")
+	refused(err)
+	_, err = w.AdmitEngine(r, func(dir string) proto.RepositoryIdentity {
+		id := read(dir)
+		if dir == checkout {
+			id.CommonDirFingerprint = "another-clone"
+		}
+		return id
+	})
+	refused(err)
+	r.Branch = "unrelated"
+	_, err = w.AdmitEngine(r, read)
+	refused(err)
+	r.Branch = "topic"
+	bound, err := w.AdmitEngine(r, read)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, err = bound.Target(p, "box", checkout, ws, r)
+	if err != nil || target.Workspace != checkout || p.Workspace != preview {
+		t.Fatalf("admission: %+v, %v", target, err)
+	}
+	_, err = bound.Target(p, "elsewhere", checkout, ws, r)
+	refused(err)
+	ws.Mode = assistantwire.WorkspaceModeExisting
+	_, err = bound.Target(p, "box", checkout, ws, r)
+	refused(err)
+	ws.Mode, r.Path = assistantwire.WorkspaceModeNew, "/substituted"
+	_, err = bound.Target(p, "box", r.Path, ws, r)
+	refused(err)
+	_, err = bound.AdmitEngine(r, read)
+	refused(err)
+}
+
+func TestConfirmedWorktreeSnapshot(t *testing.T) {
+	p := &assistantwire.TaskPermissionPreview{Machine: "box", Workspace: "/planned", Revision: "card"}
+	ws := &assistantwire.TaskWorkspace{Mode: assistantwire.WorkspaceModeNew}
+	r := &assistantwire.TaskWorkspaceResolved{Machine: "box", Path: p.Workspace}
+	w := permconfirm.ReviewWorktree(p, "/repo", ws, r, "repo-a", nil)
+	r.Created = true
+	if _, err := w.Admit(r, "repo-b"); !errors.Is(err, permconfirm.ErrExecutionPermissionChanged) {
+		t.Fatalf("accepted changed source: %v", err)
+	}
+	if _, err := w.Admit(r, "repo-a"); err != nil {
+		t.Fatal(err)
+	}
+	r.Path = "/other"
+	if _, err := w.Admit(r, "repo-a"); !errors.Is(err, permconfirm.ErrExecutionPermissionChanged) {
+		t.Fatalf("accepted changed destination: %v", err)
+	}
+}
+
+func TestEngineReviewNeedsPhysicalRepository(t *testing.T) {
+	ws := &assistantwire.TaskWorkspace{Mode: assistantwire.WorkspaceModeNew}
+	r := &assistantwire.TaskWorkspaceResolved{Machine: "box", Path: "/planned", Branch: "topic"}
+	review := func(id string) assistantwire.TaskPermissionPreview {
+		p := assistantwire.TaskPermissionPreview{Machine: "box", Workspace: r.Path, Revision: "card"}
+		permconfirm.ReviewWorktree(&p, "/repo", ws, r, "", func(dir string) proto.RepositoryIdentity {
+			return proto.RepositoryIdentity{Version: 1, PathResolved: true, IsRepo: true, Cwd: dir, Root: dir, CommonDir: "/repo/.git", CommonDirFingerprintSupported: true, CommonDirFingerprint: id}
+		})
+		return p
+	}
+	if review("").Reason != "unverified" || review("a").Revision == review("b").Revision {
+		t.Fatal("card not bound to verified physical directory")
+	}
+}
+
+func TestEngineIdentityProofCannotBeDowngraded(t *testing.T) {
+	ws := &assistantwire.TaskWorkspace{Mode: assistantwire.WorkspaceModeNew}
+	for _, fingerprint := range []string{"", "physical-id"} {
+		r := &assistantwire.TaskWorkspaceResolved{Machine: "box", Path: "/planned", Branch: "topic"}
+		p := &assistantwire.TaskPermissionPreview{Machine: "box", Workspace: r.Path, Revision: "card"}
+		// Both generations of v1 nodes preceding the explicit capability.
+		read := func(dir string) proto.RepositoryIdentity {
+			return proto.RepositoryIdentity{Version: 1, IsRepo: true, PathResolved: true, Cwd: dir, Root: dir,
+				CommonDir: "/repo/.git", CommonDirFingerprint: fingerprint, Origin: "file:" + dir + "/local.git"}
+		}
+		w := permconfirm.ReviewWorktree(p, "/repo", ws, r, "", read)
+		if w == nil || p.Revision == "card" {
+			t.Fatalf("missing binding for fingerprint %q", fingerprint)
+		}
+		r.Path, r.Reused = "/linked", true
+		bound, err := w.AdmitEngine(r, read)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, dir := range []string{"/repo", "/linked"} {
+			for name, change := range map[string]func(*proto.RepositoryIdentity){
+				"missing proof": func(id *proto.RepositoryIdentity) {
+					id.CommonDirFingerprintSupported, id.CommonDirFingerprint = true, ""
+				},
+				"other directory": func(id *proto.RepositoryIdentity) { id.CommonDir = "/other/.git" },
+				"unresolved":      func(id *proto.RepositoryIdentity) { id.PathResolved = false },
+				"changed proof": func(id *proto.RepositoryIdentity) {
+					if fingerprint == "" {
+						id.CommonDirFingerprint = "new-id"
+					} else {
+						id.CommonDirFingerprint = ""
+					}
+				},
+			} {
+				_, err := bound.AdmitEngine(r, func(path string) proto.RepositoryIdentity {
+					id := read(path)
+					if path == dir {
+						change(&id)
+					}
+					return id
+				})
+				if !errors.Is(err, permconfirm.ErrExecutionPermissionChanged) {
+					t.Fatalf("fingerprint %q, %s at %s: %v", fingerprint, name, dir, err)
+				}
+			}
 		}
 	}
 }

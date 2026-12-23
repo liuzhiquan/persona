@@ -2231,12 +2231,12 @@
   },
   "voice": {
     "en": {
-      "name": "Real-time Voice",
-      "description": "Have real-time voice conversations with Persona in the app through a GPT-Live-compatible realtime service. Enter the service URL and key in settings to enable it."
+      "name": "Realtime voice",
+      "description": "Talk with Persona by voice in the app through a realtime service compatible with the GPT-Live protocol. Enter the service address and key, then turn the extension on; upstreams configured in manager.json keep working."
     },
     "ja": {
       "name": "リアルタイム音声",
-      "description": "GPT-Live 互換のリアルタイムサービスを通じて、アプリ内で Persona とリアルタイム音声会話ができます。設定でサービスアドレスと Key を入力して有効化します。"
+      "description": "アプリで Persona とリアルタイム音声で会話できます。音声は GPT-Live 互換のリアルタイムサービスから届きます。サービスのアドレスとキーを入力して拡張機能をオンにすると、manager.json に書いた上流もそのまま使えます。"
     }
   },
   "cloud-hosts": {
@@ -2775,6 +2775,174 @@
     "ja": {
       "name": "リリース台帳デプロイ検証",
       "description": "ローカルの JSON リリース台帳ファイルを読み取り、デプロイ済みコミットを確認する、読み取り専用の参照用デプロイ検証ツールです。"
+    }
+  },
+  "essentials-pack": {
+    "en": {
+      "name": "Essentials Pack",
+      "description": "Installs six everyday official extensions together: Starter Kit, Spaces, Weather, Currency & Unit Converter, Wikipedia Daily Reading and Wikimedia Commons Search.",
+      "tags": [
+        "Essentials",
+        "Pack",
+        "Official"
+      ]
+    },
+    "ja": {
+      "name": "定番パック",
+      "description": "日常使いの公式拡張6個（スターターキット、スペース、天気、通貨・単位換算、Wikipedia 今日の記事、Wikimedia Commons 画像検索）をまとめてインストールします。",
+      "tags": [
+        "定番",
+        "パック",
+        "公式"
+      ]
+    }
+  },
+  "weekly-review": {
+    "en": {
+      "name": "Weekly review",
+      "description": "Review your last seven days: what got done, what has not moved, where the work went, and when you were active, with an optional review meeting with Persona.",
+      "tags": [
+        "Weekly review",
+        "Productivity",
+        "Summary",
+        "Meetings"
+      ]
+    },
+    "ja": {
+      "name": "週間レビュー",
+      "description": "過去 7 日間を振り返り、完了したこと、止まっていること、作業の配分、活動した時間帯をまとめます。Persona とのレビュー会議も予約できます。",
+      "tags": [
+        "週間レビュー",
+        "振り返り",
+        "生産性",
+        "会議"
+      ]
+    }
+  },
+  "second-opinion": {
+    "en": {
+      "name": "Plan & decision second opinion",
+      "description": "Get an independent review of a plan or a pending decision.",
+      "tags": [
+        "Second opinion",
+        "Review",
+        "Plans",
+        "Decisions"
+      ]
+    },
+    "ja": {
+      "name": "計画と判断のセカンドオピニオン",
+      "description": "計画や判断待ちの事項について独立した意見を得られます。",
+      "tags": [
+        "セカンドオピニオン",
+        "レビュー",
+        "計画",
+        "判断"
+      ]
+    }
+  },
+  "openai-speech": {
+    "en": {
+      "name": "OpenAI-Compatible Speech",
+      "description": "Transcribe meetings, dictation, and read answers aloud with any OpenAI-compatible or local speech server (such as Whisper, Speaches, Kokoro, or OpenAI). Enter your server address to begin.",
+      "tags": [
+        "Speech",
+        "Transcription",
+        "Text to speech",
+        "OpenAI"
+      ]
+    },
+    "ja": {
+      "name": "OpenAI 互換音声",
+      "description": "OpenAI 互換またはローカルの音声サーバー（Whisper、Speaches、Kokoro、OpenAI など）で会議の文字起こし、音声入力、回答の読み上げを行います。サーバー URL を入力して始めましょう。",
+      "tags": [
+        "音声",
+        "文字起こし",
+        "読み上げ",
+        "OpenAI"
+      ]
+    }
+  },
+  "deepseek-speech": {
+    "en": {
+      "name": "DeepSeek Speech",
+      "description": "Transcribe meetings, take dictation, and read answers aloud with your DeepSeek API key. The same key adds a DeepSeek voice-call model (chat plus DeepSeek speech) to the call model list.",
+      "tags": [
+        "Speech",
+        "Transcription",
+        "Text to speech",
+        "DeepSeek"
+      ]
+    },
+    "ja": {
+      "name": "DeepSeek 音声",
+      "description": "DeepSeek の API Key 1 つで会議の文字起こし、音声入力、回答の読み上げを行います。同じキーで通話モデル一覧に DeepSeek カスケードモデル（チャット＋DeepSeek 音声）も追加されます。",
+      "tags": [
+        "音声",
+        "文字起こし",
+        "読み上げ",
+        "DeepSeek"
+      ]
+    }
+  },
+  "outbound-style": {
+    "en": {
+      "name": "Outbound style",
+      "description": "Context-aware outbound message style engine: dialect and group-review aware rewrites with deterministic guards and fail-open spacing normalization."
+    },
+    "ja": {
+      "name": "アウトバウンド スタイル",
+      "description": "コンテキスト対応のアウトバウンド メッセージ スタイル エンジン。方言とグループ レビューを考慮した書き換えを、決定論的ガードとフェイルオープンのスペース正規化で行います。"
+    }
+  },
+  "proposal-brief": {
+    "en": {
+      "name": "Proposal brief",
+      "description": "Document-surface Decision Brief: deterministic prechecks, a bounded anonymous document-write ledger, and a model-written decision summary that fails open."
+    },
+    "ja": {
+      "name": "提案ブリーフ",
+      "description": "ドキュメント面の Decision Brief。決定論的な事前チェック、匿名ドキュメント書き込みの有界な台帳、フェイルオープンで動作するモデル作成の意思決定サマリーを備えます。"
+    }
+  },
+  "knowledge-history": {
+    "en": {
+      "name": "Chat history import",
+      "description": "Import earlier conversations you choose into your knowledge base."
+    },
+    "ja": {
+      "name": "チャット履歴の読み込み",
+      "description": "選んだ過去の会話をナレッジベースに読み込みます。"
+    }
+  },
+  "captures": {
+    "en": {
+      "name": "Quick capture",
+      "description": "Save a note or link immediately, without starting a conversation."
+    },
+    "ja": {
+      "name": "クイックメモ",
+      "description": "会話を開始せずに、メモやリンクをすぐに保存できます。"
+    }
+  },
+  "health": {
+    "en": {
+      "name": "Health",
+      "description": "A home for health intake, strength training, archived records and authorized phone sync."
+    },
+    "ja": {
+      "name": "ヘルス",
+      "description": "健康の摂取、筋力トレーニング、保存済み記録、許可されたスマートフォン同期のためのホーム。"
+    }
+  },
+  "mail": {
+    "en": {
+      "name": "Mail",
+      "description": "Connect Gmail, Outlook and other IMAP/SMTP accounts. Ask Persona to search, read, organize and move messages, or draft and send email with a preview and your approval before sending. New mail is checked every six minutes."
+    },
+    "ja": {
+      "name": "メール",
+      "description": "Gmail、Outlook、その他の IMAP/SMTP メールアカウントを接続します。メッセージの検索・閲覧・整理・移動や、下書き・送信を Persona に頼めます。送信前には内容をプレビューして承認できます。新着メールは約6分ごとに確認されます。"
     }
   }
 }

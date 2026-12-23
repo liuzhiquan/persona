@@ -34,6 +34,8 @@ extension Interaction {
     /// `title`, its agent named as `session`'s row names it where the card names only the engine that runs it
     /// (`agentName(session:)`, #8144).
     func title(session: Session?) -> String {
+        // Its task's supervisor holds it (`supervisorHeld`): not the user's to answer yet, so not "waiting for you" (#38758).
+        if supervisorHeld { return String(localized: "The Supervisor Is Handling This Request [Supervisor Held]") }
         if isWebPublish {
             return webPublishPayload?.targetArtifactID != nil
                 ? String(localized: "Update Published Page [Web Publishing]")
@@ -341,11 +343,26 @@ struct InteractionPreviewCard: View {
 
 /// What a card its task's supervisor holds shows in place of its answers (`Interaction.supervisorHeld`): the supervisor
 /// has it, and it reaches the user only once the supervisor passes it up. Read-only: nothing here answers it.
-/// `compact`: the title line alone, under a list's card.
+/// `compact`: the title line alone, under a list's card. `request`: what the card asks (`Interaction.askLine`), above the
+/// note in the full card.
 struct SupervisorHeldNote: View {
     var compact = false
+    var request: String?
 
     var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Space.s) {
+            if !compact, let request, !request.isEmpty {
+                Text(request)
+                    .font(Theme.Font.body)
+                    .lineLimit(4)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("interaction.supervisor-held.request")
+            }
+            note
+        }
+    }
+
+    private var note: some View {
         HStack(alignment: .firstTextBaseline, spacing: Theme.Space.s) {
             ThemedIcon(Theme.Icon.view)
                 .font(Theme.Font.captionStrong)
@@ -734,7 +751,7 @@ struct InteractionPanel: View {
 
     /// Why the card's Skip is greyed, in the pager only (#12831); nil where it keeps today's Skip.
     private var noSkip: QuestionDockLogic.NoSkip? {
-        guard dock != nil else { return nil }
+        guard dock != nil, interaction.answerableHere else { return nil } // a held card has no Deny to point at (#38758)
         return QuestionDockLogic.noSkip(kind: interaction.kind, command: interaction.screenDialog?.commandAsk != nil,
                                         canSkip: headerSkip != nil || interaction.canCancel == true)
     }
@@ -755,10 +772,14 @@ struct InteractionPanel: View {
     }
 
     @ViewBuilder private var form: some View {
-        // A card its task's supervisor holds (`Interaction.supervisorHeld`): no form to answer it, a line saying who has it.
+        // A card its task's supervisor holds (`Interaction.supervisorHeld`): no form to answer it, what it asks and a line
+        // saying who has it.
         if !interaction.answerableHere {
-            SupervisorHeldNote()
+            SupervisorHeldNote(request: interaction.askLine(includeToolName: true))
         } else {
+            // Why a card that came up from its supervisors is the user's (`Delegate.reason`, #38697): approvals, plans and
+            // terminal dialogs say it too, as a question's own form does (QuestionForm).
+            if interaction.kind != .question, interaction.delegate != nil { DelegateNotes(interaction: interaction) }
             answerForm.disabled(answerLocked)
         }
     }

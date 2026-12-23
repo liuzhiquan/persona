@@ -10,6 +10,8 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -19,10 +21,13 @@ import (
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/hub/federation"
+	"github.com/nwverse/persona/server/internal/hub/httpauth"
 	"github.com/nwverse/persona/server/internal/hub/hubttft"
 	"github.com/nwverse/persona/server/internal/hub/publicshare"
 	"github.com/nwverse/persona/server/internal/hub/sessioncache"
 	"github.com/nwverse/persona/server/internal/hubedge"
+	"github.com/nwverse/persona/server/internal/identity"
+	recoveryops "github.com/nwverse/persona/server/internal/operations/recovery"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/telemetry"
@@ -63,10 +68,10 @@ type Hub struct {
 	cfg        *Config
 	readOnlyMu sync.RWMutex // leaf lock guarding runtime toggles of cfg.Security.AllowReadOnlySessions
 	version    string
-	build      update.Build    // channel, build number, where updates come from (docs/operations/hub-update.md)
-	upd        *updater        // updating itself to the publisher's release (selfupdate.go)
-	recovery   recoveryService // read-only whole-install Recovery inventory (recovery_routes.go)
-	changelog  hubChangelog    // deployment history and derived highlights (changelog.go)
+	build      update.Build             // channel, build number, where updates come from (docs/operations/hub-update.md)
+	upd        *updater                 // updating itself to the publisher's release (selfupdate.go)
+	recovery   httpauth.RecoveryService // read-only whole-install Recovery inventory (httpauth/recovery_handlers.go)
+	changelog  hubChangelog             // deployment history and derived highlights (changelog.go)
 	// quiesce and assistantProc pause the hub's own writers for a Web
 	// development snapshot (quiesce.go).
 	quiesce       writeQuiescer
@@ -219,7 +224,7 @@ type Hub struct {
 	readonlyMu      sync.Mutex                          // serializes active-cap checks on read-only session issuance (readonly_sessions.go)
 	viewLinks       viewLinkStore                       // short-lived read-only view link tokens (view_links.go)
 	shareIngress    shareIngress                        // anonymous admission limits; no sharing business state
-	sharingService  atomic.Pointer[publicshare.Sharing] // SHARE-1 stateful sharing/site takeover (lazy; see sharing_shell.go)
+	sharingService  atomic.Pointer[publicshare.Sharing] // SHARE-1 stateful sharing/site takeover (lazy; see sharing_host.go)
 	review          reviewRuntimeState                  // isolated external snapshot review rate limits & IP salt (review_shares.go)
 	artifacts       artifactsRuntimeState               // published static pages runtime state (artifacts_*.go)
 	shareTurnProofs turnStartProofBook                  // short-lived one-time start proofs for delegated sharing claims
@@ -465,8 +470,8 @@ func runHub(ctx context.Context, b update.Build, cfg *Config, budget *shutdownBu
 	go h.artifactsMaintenanceLoop(ctx)
 	// The machines are the manager's to connect (devices_link.go); until it reports them they show as before a
 	// restart (what it handed over), before the assistant's process starts and takes that hand-over.
-	h.loadMachineTrust(ctx) // before the manager connects them and the assistant asks (machine_trust.go)
-	h.loadSharingSite(ctx)  // in the manager's first hand-over (sharing_site.go)
+	h.loadMachineTrust(ctx)          // before the manager connects them and the assistant asks (machine_trust.go)
+	h.sharing().LoadSharingSite(ctx) // in the manager's first hand-over (sharing_site.go)
 	h.startDevices(ctx)
 	go h.machineTrustLoop(ctx)
 	h.initMesh(ctx) // before the manager connects: a member leaves its computers to the center (mesh_group.go)
@@ -493,7 +498,11 @@ func runHub(ctx context.Context, b update.Build, cfg *Config, budget *shutdownBu
 	if controlled == nil && h.slot == nil {
 		h.upd.start(ctx)
 	}
-	go h.adminStartup(ctx) // the admin UI's first-run setup code, while it has no password (admin_setupcode.go)
+	go func() { // the admin UI's first-run setup code, while it has no password (httpauth/admin_setupcode.go)
+		if store, ok := h.adminDB(); ok {
+			h.adminCore().Startup(ctx, store)
+		}
+	}()
 	if err := h.startPublic(ctx); err != nil {
 		return err
 	}
@@ -529,6 +538,14 @@ func (h *Hub) closeDatabaseAfterWorkers(cancel context.CancelFunc, closeDatabase
 }
 
 func (h *Hub) logf(format string, args ...any) { h.logger.Printf(format, args...) }
+
+// recoveryForRequest returns the test inventory when installed, otherwise the read-only service for this hub's data.
+func (h *Hub) recoveryForRequest() httpauth.RecoveryService {
+	if h.recovery != nil {
+		return h.recovery
+	}
+	return recoveryops.NewService(h.cfg.dir)
+}
 
 func (h *Hub) broadcastMachines() {
 	if h.pruneSessionListMachines() {
@@ -1089,4 +1106,91 @@ func (h *Hub) toolResult(id string, r proto.ToolResult) {
 		default:
 		}
 	}
+}
+
+// residentHandover is one look at the managed resident: still the previous
+// executable, and whether this call sent the idle-restart signal.
+type residentHandover struct {
+	behind   bool
+	signaled bool
+	next     time.Time
+}
+
+// SyncLocalNode requests an idle handover from the managed resident node of
+// this state root, after the Hub has started serving the verified build.
+func SyncLocalNode(ctx context.Context, version string, build int64) error {
+	return syncLocalNode(ctx, identity.HomeDir(), systemServices(), &update.Manifest{Version: version, Build: build})
+}
+
+// residentHandoverWatchAllowed is false for a test binary. runHub is called
+// from tests, and the watcher would otherwise signal the operator's resident node.
+func residentHandoverWatchAllowed() bool {
+	base := filepath.Base(os.Args[0])
+	return !strings.HasSuffix(base, ".test") && !strings.HasSuffix(base, ".test.exe")
+}
+
+// startResidentHandoverWatch repeats an idle restart while the managed resident
+// is still the previous executable. sync-local-node itself stays one signal.
+func startResidentHandoverWatch(ctx context.Context, version string, build int64, logf func(string, ...any)) {
+	if version == "" || build <= 0 || !residentHandoverWatchAllowed() {
+		return
+	}
+	startResidentHandoverWatchLoop(ctx, version, build, logf)
+}
+
+func residentProgram(binDir, path string) (string, string) {
+	if path == "" || resolvedPath(filepath.Dir(path)) != binDir {
+		return "", ""
+	}
+	switch name := filepath.Base(path); name {
+	case "personad", "persona-node":
+		// Only the fixed compatibility alias may be a symlink.
+		target := filepath.Join(binDir, name)
+		if info, err := os.Lstat(target); err == nil && info.Mode().IsRegular() {
+			program := update.ProgramOf(target)
+			if program == name || program == "personad" && update.IsDeviceFile(target) {
+				return target, program
+			}
+		}
+	case compat.DaemonBinary:
+		target := resolvedPath(path)
+		if target == filepath.Join(binDir, "personad") || target == filepath.Join(binDir, compat.DaemonBinary) {
+			if info, err := os.Lstat(target); err == nil && info.Mode().IsRegular() && update.ProgramOf(target) == "personad" {
+				return target, "personad"
+			}
+		}
+	}
+	return "", ""
+}
+
+// Only a package whose own checks match the confirmed build can replace a
+// local split node. The install never changes a service's program or wrapper.
+func prepareResidentTarget(ctx context.Context, path, program string, want *update.Manifest) error {
+	if err := verifyResident(ctx, path, program, want); err != nil {
+		if !update.IsDeviceFile(path) {
+			return err
+		}
+		dir := identity.NodeBinaryDir()
+		name := update.PackageName(program, runtime.GOOS+"-"+runtime.GOARCH)
+		pkg := update.PackagePath(dir, name)
+		if pkg == "" {
+			return err
+		}
+		version, readErr := os.ReadFile(pkg + ".version")
+		if readErr != nil || strings.TrimSpace(string(version)) != want.Version {
+			return err
+		}
+		if err := verifyResident(ctx, pkg, program, want); err != nil {
+			return err
+		}
+		return update.InstallPrepared(path, pkg)
+	}
+	return nil
+}
+
+func verifyResident(ctx context.Context, path, program string, want *update.Manifest) error {
+	if update.ProgramOf(path) != program {
+		return errors.New("replacement does not match the resident node's program")
+	}
+	return update.CheckBinary(ctx, path, want)
 }

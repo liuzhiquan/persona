@@ -1,0 +1,13 @@
+{
+  "name": "Weekly review",
+  "description": "Review your last seven days: what got done, what has not moved, where the work went, and when you were active, with an optional review meeting with Persona.",
+  "ui": {
+    "reviews": "Weekly review"
+  },
+  "tags": [
+    "Weekly review",
+    "Productivity",
+    "Summary",
+    "Meetings"
+  ]
+}

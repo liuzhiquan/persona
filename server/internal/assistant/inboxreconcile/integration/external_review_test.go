@@ -2,8 +2,10 @@ package integration_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +14,8 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
+	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 func externalReviewItem() assistant.InboxItem {
@@ -475,5 +479,148 @@ func TestExternalReviewHandoffReuseAndHistory(t *testing.T) {
 	listed := inboxreconcile.ListedHandoffs(hs)
 	if len(listed) != 2 || listed[1].ReviewGeneration != 0 || hs[1].ReviewGeneration != 3 || inboxreconcile.HandoffByOp(hs, "old") == nil || hs[0].SessionID != "prior" {
 		t.Fatalf("projection or filtering modified the handoff ledger: %+v", hs)
+	}
+}
+
+func TestExternalReviewQueuedHandoffRetryKeepsGeneration(t *testing.T) {
+	it := externalReviewItem()
+	it.ExternalReview, it.Handling = nil, nil
+	it.Tier = assistant.TierAction
+	raw, err := json.Marshal(it)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := &failingReconcileStore{items: map[string][]byte{it.ID: raw}, failPut: errors.New("offline")}
+	h := slotHub(1)
+	h.mu.Lock()
+	h.sessions["server"] = append(h.sessions["server"], proto.Session{MachineID: "server", SessionID: "side-chat", Assistant: true, Status: proto.StatusIdle})
+	h.mu.Unlock()
+	s := slotService(t, h, st)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { s.Run(ctx); close(done) }()
+
+	const op = "10000000-0000-4000-8000-000000000041"
+	body := `{"text":"Check the dates","client_id":"` + op + `","session":{"machine_id":"server","session_id":"side-chat"}}`
+	if rec := slotPost(s, it.ID+"/handoff/queue", body); rec.Code != http.StatusAccepted {
+		t.Fatalf("queue admission: %d %s", rec.Code, rec.Body.String())
+	}
+	waitUntil(t, 5*time.Second, "queued receipt recording", func() bool {
+		row, _ := st.AssistantTurn(t.Context(), op)
+		h.mu.Lock()
+		sent := len(h.sentSessions)
+		h.mu.Unlock()
+		return row != nil && row.State == "recording" && sent == 1
+	})
+	queued, _ := st.AssistantTurn(t.Context(), op)
+	var input struct {
+		Handoff struct {
+			ReviewGeneration *uint64 `json:"review_generation"`
+		} `json:"handoff"`
+	}
+	if err := json.Unmarshal(queued.Input, &input); err != nil || input.Handoff.ReviewGeneration == nil || *input.Handoff.ReviewGeneration != it.ExternalReviewGen {
+		t.Fatalf("queued generation was not persisted: %s, %v", queued.Input, err)
+	}
+	cancel()
+	<-done
+
+	updated := readStoredInboxItem(t, st, it.ID)
+	updated.ExternalReviewGen++
+	raw, err = json.Marshal(updated)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.failPut = nil
+	if err := st.PutInboxItem(t.Context(), it.ID, raw, time.Now().UTC(), nil); err != nil {
+		t.Fatal(err)
+	}
+	st.turnMu.Lock()
+	st.turn.UpdatedAt = time.Time{}
+	st.turnMu.Unlock()
+
+	retryStarted := time.Now().UTC()
+	restarted := slotService(t, h, st)
+	rctx, rcancel := context.WithCancel(t.Context())
+	rdone := make(chan struct{})
+	go func() { restarted.Run(rctx); close(rdone) }()
+	defer func() { rcancel(); <-rdone }()
+	waitUntil(t, 5*time.Second, "stale receipt retry", func() bool {
+		row, _ := st.AssistantTurn(t.Context(), op)
+		return row != nil && row.State == "failed" && row.UpdatedAt.After(retryStarted)
+	})
+	res := restarted.Tool(t.Context(), assistant.ToolCall{MachineID: "server", SessionID: "side-chat", Name: "inbox_suggest", Arguments: json.RawMessage(`{"item":"request","kind":"reply","text":"Must remain stale"}`)})
+	if !res.IsError {
+		t.Fatal("a lost pre-review queued handoff regained write-back after restart")
+	}
+}
+
+func TestExternalReviewLegacyQueuedHandoffFailsClosed(t *testing.T) {
+	it := externalReviewItem()
+	it.ExternalReview, it.Handling = nil, nil
+	raw, err := json.Marshal(it)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const op = "10000000-0000-4000-8000-000000000043"
+	st := &failingReconcileStore{
+		items: map[string][]byte{it.ID: raw},
+		turn: &db.AssistantTurn{
+			ID:        op,
+			State:     "recording",
+			Input:     json.RawMessage(`{"handoff":{"item":"request","main":true}}`),
+			Result:    json.RawMessage(`{"session":{"machine_id":"server","session_id":"side-chat"}}`),
+			UpdatedAt: time.Time{},
+		},
+	}
+	h := slotHub(1)
+	s := slotService(t, h, st)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { s.Run(ctx); close(done) }()
+	defer func() { cancel(); <-done }()
+
+	waitUntil(t, 5*time.Second, "legacy queued receipt rejection", func() bool {
+		row, _ := st.AssistantTurn(t.Context(), op)
+		return row != nil && row.State == "failed" && !row.UpdatedAt.IsZero()
+	})
+	row, _ := st.AssistantTurn(t.Context(), op)
+	if len(row.Result) == 0 || !bytes.Contains(row.Result, []byte("superseded")) {
+		t.Fatalf("legacy queued receipt failure did not retain a stale-turn result: %s", row.Result)
+	}
+	got := readStoredInboxItem(t, st, it.ID)
+	if len(got.Handoffs) != 0 {
+		t.Fatalf("legacy queued receipt regained write-back authority: %+v", got.Handoffs)
+	}
+}
+
+func TestExternalReviewSuggestHandoffConfirmationAllowsWriteBack(t *testing.T) {
+	it := externalReviewItem()
+	it.ExternalReview, it.Handling = nil, &assistant.InboxHandling{Owner: assistant.HandlingOwner, State: assistant.HandlingLooking}
+	it.ExternalReviewGen = 7
+	it.Handoffs = []assistant.InboxHandoff{{MachineID: "server", SessionID: "work", At: time.Now().Add(-time.Minute), ReviewGeneration: 6}}
+	it.Agent = &assistant.InboxAgent{State: assistant.AgentRunning, MachineID: "server", SessionID: "processing", ProcessingTurn: "turn"}
+	raw, err := json.Marshal(it)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := &failingReconcileStore{items: map[string][]byte{it.ID: raw}}
+	if err := st.PutSetting(t.Context(), "assistant", assistant.Settings{MachineID: "server", Main: "work"}); err != nil {
+		t.Fatal(err)
+	}
+	h := slotHub(1)
+	h.mu.Lock()
+	h.sessions["server"] = append(h.sessions["server"], proto.Session{MachineID: "server", SessionID: "processing", Assistant: true, Status: proto.StatusWorking})
+	h.mu.Unlock()
+	s := slotService(t, h, st)
+	call := assistant.ToolCall{MachineID: "server", SessionID: "processing", Name: "inbox_suggest", Arguments: json.RawMessage(`{"kind":"handoff","machine":"server","session":"work","text":"Continue after screening","recap":"The review is complete","processing_turn":"turn"}`)}
+	if res := s.Tool(t.Context(), call); res.IsError {
+		t.Fatalf("suggest handoff after external review: %+v", res)
+	}
+	if rec := slotPost(s, it.ID+"/suggestion", `{"version":1,"action":"confirm","client_id":"10000000-0000-4000-8000-000000000042"}`); rec.Code != http.StatusOK {
+		t.Fatalf("confirm handoff after external review: %d %s", rec.Code, rec.Body.String())
+	}
+	res := s.Tool(t.Context(), assistant.ToolCall{MachineID: "server", SessionID: "work", Name: "inbox_suggest", Arguments: json.RawMessage(`{"item":"request","kind":"reply","text":"The follow-up is ready."}`)})
+	if res.IsError {
+		t.Fatalf("new confirmed handoff could not write back: %+v", res)
 	}
 }

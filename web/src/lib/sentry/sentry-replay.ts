@@ -9,6 +9,7 @@
 // The SDK ends a replay for good when a segment could not be sent or the recording passed its limits; keepRecording
 // starts another at the next activity, so a page in use is never without one.
 import { addIntegration, addEventProcessor, getClient, replayIntegration } from "@sentry/react";
+import { recordAfterFrame, type Recorder } from "./replay-defer";
 import { REQUEST_HEADERS, RESPONSE_HEADERS, scrubRecordingEvent, scrubReplayEvent, type Scrubbers } from "./scrub";
 
 /** The longest one replay may be: the SDK's own ceiling. */
@@ -92,8 +93,13 @@ export function addReplay(s: Scrubbers): () => void {
     maxReplayDuration: MAX_REPLAY_MS,
     beforeAddRecordingEvent: (event) => scrubRecordingEvent(event, s),
   });
-  addIntegration(replay);
   const client = getClient();
+  // the SDK's container is there from the first start on, and starts the recorder itself after this
+  let undo: (() => void) | null = null;
+  const off = client?.on("replayStart", () => {
+    undo ??= recordAfterFrame((replay as unknown as { _replay?: Partial<Recorder> })._replay);
+  });
+  addIntegration(replay);
   const keep = client
     ? keepRecording(() => replay.start(), (end) => client.on("replayEnd", (e) => end(e.reason)), {
         now: Date.now,
@@ -103,6 +109,8 @@ export function addReplay(s: Scrubbers): () => void {
     : () => {};
   return () => {
     keep();
+    off?.();
+    undo?.();
     void replay.stop({ flush: false }).catch(() => {});
   };
 }

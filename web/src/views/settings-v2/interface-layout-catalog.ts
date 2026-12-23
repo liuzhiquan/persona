@@ -47,12 +47,23 @@ export interface WorkbenchVariantDef {
 export interface WorkbenchLimitConfig {
   labelKey: string;
   options: readonly number[];
-  defaultLimit: number;
+  /** Effective count before any saved limit. `undefined` means every pinned item stays exposed. */
+  defaultLimit?: number;
+}
+
+/** Counts from zero (no exposed actions) through every registered action in the region. */
+function actionLimitOptions(max: number): readonly number[] {
+  return Array.from({ length: max + 1 }, (_, index) => index);
 }
 
 export interface WorkbenchItemDef {
   /** Canonical WebUIPlacementEntryID for registered items, or a host-protected visual marker ID. */
   id: WebUIPlacementEntryID | `protected/${string}`;
+  /**
+   * Authoritative server region ID when an entry is folded into another workbench region for unified editing
+   * (for example `module/voice/call` from `core/composer.trailing-actions` folded into `core/composer.actions`).
+   */
+  targetRegionId?: WebUIPlacementRegionID;
   /** True only for host-protected paths that stay locked under host policy and are never written in PATCHes. */
   hostProtected?: boolean;
   /** True for registered placement entries whose visibility stays locked to `pinned` (non-hideable) while remaining reorderable. */
@@ -196,6 +207,10 @@ export const WORKBENCH_REGIONS: readonly WorkbenchRegionDef[] = [
       { id: "compact", titleKey: "settings-ui-layout.variant_sidebar_compact", descKey: "settings-ui-layout.variant_sidebar_compact_desc", thumb: "compact" },
       { id: "rail", titleKey: "settings-ui-layout.variant_sidebar_rail", descKey: "settings-ui-layout.variant_sidebar_rail_desc", thumb: "rail" },
     ],
+    limitConfig: {
+      labelKey: "settings-ui-layout.adopt_field_limit",
+      options: actionLimitOptions(4),
+    },
     items: [
       {
         id: "core/navigation.switch-assistant",
@@ -1059,6 +1074,10 @@ export const WORKBENCH_REGIONS: readonly WorkbenchRegionDef[] = [
     variants: [
       { id: "default", titleKey: "settings-ui-layout.variant_task_tray_default", descKey: "settings-ui-layout.variant_task_tray_default_desc", thumb: "standard" },
     ],
+    limitConfig: {
+      labelKey: "settings-ui-layout.adopt_field_limit",
+      options: actionLimitOptions(8),
+    },
     items: [
       { id: "core/conversation.task-tray-bar", titleKey: "settings-ui-layout.item_tray_bar", descKey: "settings-ui-layout.item_tray_bar_desc", icon: "layers", defaultVisibility: "pinned" },
       { id: "core/conversation.task-tray-needs", titleKey: "lib-state-labels.needs_you", descKey: "settings-ui-layout.item_tray_needs_desc", icon: "flag", defaultVisibility: "pinned" },
@@ -1125,6 +1144,10 @@ export const WORKBENCH_REGIONS: readonly WorkbenchRegionDef[] = [
       { id: "default", titleKey: "settings-ui-layout.variant_msg_default", descKey: "settings-ui-layout.variant_msg_default_desc", thumb: "standard" },
       { id: "labeled", titleKey: "settings-ui-layout.variant_msg_labeled", descKey: "settings-ui-layout.variant_msg_labeled_desc", thumb: "enhanced" },
     ],
+    limitConfig: {
+      labelKey: "settings-ui-layout.adopt_field_limit",
+      options: actionLimitOptions(19),
+    },
     items: [
       { id: "core/message.copy", titleKey: "settings-ui-layout.item_msg_copy", descKey: "settings-ui-layout.item_msg_copy_desc", icon: "copy", defaultVisibility: "pinned" },
       { id: "core/message.fork", titleKey: "settings-ui-layout.item_msg_branch", descKey: "settings-ui-layout.item_msg_branch_desc", icon: "fork", defaultVisibility: "pinned" },
@@ -1143,6 +1166,7 @@ export const WORKBENCH_REGIONS: readonly WorkbenchRegionDef[] = [
       { id: "core/message.rewind-conversation", titleKey: "settings-ui-layout.item_msg_rewind_conversation", descKey: "settings-ui-layout.item_msg_rewind_conversation_desc", icon: "undo", defaultVisibility: "more" },
       { id: "core/message.rewind-code", titleKey: "settings-ui-layout.item_msg_rewind_code", descKey: "settings-ui-layout.item_msg_rewind_code_desc", icon: "undo", defaultVisibility: "more" },
       { id: "core/message.rewind-fork", titleKey: "settings-ui-layout.item_msg_rewind_fork", descKey: "settings-ui-layout.item_msg_rewind_fork_desc", icon: "fork", defaultVisibility: "hidden" },
+      { id: "core/message.add-to-outline", titleKey: "settings-ui-layout.item_msg_add_to_outline", descKey: "settings-ui-layout.item_msg_add_to_outline_desc", icon: "list", defaultVisibility: "hidden" },
       { id: "core/message.delete", titleKey: "settings-ui-layout.item_msg_delete", descKey: "settings-ui-layout.item_msg_delete_desc", icon: "trash", defaultVisibility: "more" },
     ],
   },
@@ -1179,6 +1203,10 @@ export const WORKBENCH_REGIONS: readonly WorkbenchRegionDef[] = [
       { id: "default", titleKey: "settings-ui-layout.variant_selection_default", descKey: "settings-ui-layout.variant_selection_default_desc", thumb: "standard" },
       { id: "compact", titleKey: "settings-ui-layout.variant_selection_compact", descKey: "settings-ui-layout.variant_selection_compact_desc", thumb: "compact" },
     ],
+    limitConfig: {
+      labelKey: "settings-ui-layout.adopt_field_limit",
+      options: actionLimitOptions(5),
+    },
     items: [
       { id: "core/message.selection-copy", titleKey: "settings-ui-layout.item_sel_copy", descKey: "settings-ui-layout.item_sel_copy_desc", icon: "copy", defaultVisibility: "pinned" },
       { id: "core/message.selection-share", titleKey: "settings-ui-layout.item_sel_share_image", descKey: "settings-ui-layout.item_sel_share_image_desc", icon: "share", defaultVisibility: "pinned" },
@@ -1248,6 +1276,10 @@ export const WORKBENCH_REGIONS: readonly WorkbenchRegionDef[] = [
       { id: "pill", titleKey: "settings-ui-layout.variant_composer_pill", descKey: "settings-ui-layout.variant_composer_pill_desc", thumb: "pill" },
       { id: "quick-bar", titleKey: "settings-ui-layout.variant_composer_plugin", descKey: "settings-ui-layout.variant_composer_plugin_desc", thumb: "enhanced" },
     ],
+    limitConfig: {
+      labelKey: "settings-ui-layout.adopt_field_limit",
+      options: actionLimitOptions(14),
+    },
     items: [
       {
         id: "core/composer.open-attachments",
@@ -1348,6 +1380,116 @@ export const WORKBENCH_REGIONS: readonly WorkbenchRegionDef[] = [
     ],
   },
   {
+    id: "core/composer.trailing-actions",
+    domain: "chat",
+    scene: "chat",
+    containerKind: "ordered_with_more",
+    owner: "ui_placements",
+    titleKey: "settings-ui-layout.slot_composer_trailing",
+    descKey: "settings-ui-layout.slot_composer_trailing_desc",
+    icon: "call",
+    clients: ["web"],
+    variants: [],
+    items: [
+      {
+        id: "module/voice/call",
+        targetRegionId: "core/composer.trailing-actions",
+        titleKey: "settings-ui-layout.item_composer_voice_call",
+        descKey: "settings-ui-layout.item_composer_voice_call_desc",
+        icon: "call",
+        defaultVisibility: "hidden",
+        releasedVisibility: "pinned",
+        management: {
+          labelKey: "settings-ui-layout.link_voice_module",
+          targetNameKey: "settings-ui-layout.item_composer_voice_call",
+          route: { category: "integrations", integrationSub: "builtin_module:voice" },
+          assistantScoped: true,
+        },
+      },
+    ],
+  },
+  {
+    id: "core/composer.attachments-menu",
+    domain: "chat",
+    scene: "chat",
+    containerKind: "ordered_with_more",
+    owner: "ui_placements",
+    titleKey: "settings-ui-layout.slot_composer_attachments_menu",
+    descKey: "settings-ui-layout.slot_composer_attachments_menu_desc",
+    icon: "plus",
+    clients: ["web"],
+    variants: [],
+    items: [
+      { id: "core/composer.reference-workspace", titleKey: "settings-ui-layout.item_composer_ref_workspace", descKey: "settings-ui-layout.item_composer_ref_workspace_desc", icon: "folder", defaultVisibility: "hidden", releasedVisibility: "more", menuOnly: true },
+      { id: "core/composer.reference-repository", titleKey: "settings-ui-layout.item_composer_ref_repository", descKey: "settings-ui-layout.item_composer_ref_repository_desc", icon: "git", defaultVisibility: "hidden", releasedVisibility: "more", menuOnly: true },
+      { id: "core/composer.reference-role", titleKey: "settings-ui-layout.item_composer_ref_role", descKey: "settings-ui-layout.item_composer_ref_role_desc", icon: "agent", defaultVisibility: "hidden", releasedVisibility: "more", menuOnly: true },
+      { id: "core/composer.reference-direction", titleKey: "settings-ui-layout.item_composer_ref_direction", descKey: "settings-ui-layout.item_composer_ref_direction_desc", icon: "target", defaultVisibility: "hidden", releasedVisibility: "more", menuOnly: true },
+    ],
+  },
+  {
+    id: "core/conversation.checkpoint-fork",
+    domain: "chat",
+    scene: "chat",
+    containerKind: "ordered_pinned",
+    owner: "ui_placements",
+    titleKey: "settings-ui-layout.slot_checkpoint_fork",
+    descKey: "settings-ui-layout.slot_checkpoint_fork_desc",
+    icon: "fork",
+    clients: ["web"],
+    variants: [],
+    items: [
+      { id: "core/conversation.checkpoint-fork-adopt", titleKey: "settings-ui-layout.item_checkpoint_adopt", descKey: "settings-ui-layout.item_checkpoint_adopt_desc", icon: "check", defaultVisibility: "hidden", releasedVisibility: "pinned" },
+      { id: "core/conversation.checkpoint-fork-discard", titleKey: "settings-ui-layout.item_checkpoint_discard", descKey: "settings-ui-layout.item_checkpoint_discard_desc", icon: "x", defaultVisibility: "hidden", releasedVisibility: "pinned" },
+    ],
+  },
+  {
+    id: "core/conversation.background-drawer",
+    domain: "chat",
+    scene: "chat",
+    containerKind: "ordered_pinned",
+    owner: "ui_placements",
+    titleKey: "settings-ui-layout.slot_background_drawer",
+    descKey: "settings-ui-layout.slot_background_drawer_desc",
+    icon: "activity",
+    clients: ["web"],
+    variants: [],
+    items: [
+      { id: "core/conversation.background-mark-seen", titleKey: "settings-ui-layout.item_background_mark_seen", descKey: "settings-ui-layout.item_background_mark_seen_desc", icon: "check", defaultVisibility: "hidden", releasedVisibility: "pinned" },
+      {
+        id: "core/conversation.background-open-routines",
+        titleKey: "settings-ui-layout.item_background_open_routines",
+        descKey: "settings-ui-layout.item_background_open_routines_desc",
+        icon: "clock",
+        defaultVisibility: "hidden",
+        releasedVisibility: "pinned",
+        management: { labelKey: "settings-ui-layout.link_automation", route: { category: "automation" } },
+      },
+    ],
+  },
+  {
+    id: "core/model.agy-accounts",
+    domain: "chat",
+    scene: "chat",
+    containerKind: "ordered_pinned",
+    owner: "ui_placements",
+    titleKey: "settings-ui-layout.slot_model_accounts",
+    descKey: "settings-ui-layout.slot_model_accounts_desc",
+    icon: "layers",
+    clients: ["web"],
+    variants: [],
+    items: [
+      {
+        id: "core/model.agy-manage-accounts",
+        titleKey: "settings-ui-layout.item_model_manage_accounts",
+        descKey: "settings-ui-layout.item_model_manage_accounts_desc",
+        icon: "gear",
+        defaultVisibility: "hidden",
+        releasedVisibility: "pinned",
+        management: { labelKey: "settings-ui-layout.link_models", route: { category: "models" } },
+      },
+    ],
+  },
+  {
     id: "core/composer.status-bar",
     domain: "chat",
     scene: "chat",
@@ -1360,6 +1502,10 @@ export const WORKBENCH_REGIONS: readonly WorkbenchRegionDef[] = [
     variants: [
       { id: "default", titleKey: "settings-ui-layout.variant_status_bar_default", descKey: "settings-ui-layout.variant_status_bar_default_desc", thumb: "standard" },
     ],
+    limitConfig: {
+      labelKey: "settings-ui-layout.adopt_field_limit",
+      options: actionLimitOptions(3),
+    },
     items: [
       { id: "core/composer.status-source", titleKey: "settings-ui-layout.item_status_source", descKey: "settings-ui-layout.item_status_source_desc", icon: "info", defaultVisibility: "pinned" },
       { id: "core/composer.status-workspace", titleKey: "settings-ui-layout.item_status_workspace", descKey: "settings-ui-layout.item_status_workspace_desc", icon: "git", defaultVisibility: "pinned" },
@@ -1394,6 +1540,10 @@ export const WORKBENCH_REGIONS: readonly WorkbenchRegionDef[] = [
     icon: "chat",
     clients: ["web"],
     variants: [],
+    limitConfig: {
+      labelKey: "settings-ui-layout.adopt_field_limit",
+      options: actionLimitOptions(6),
+    },
     items: [
       { id: "core/messages.pin", titleKey: "settings-ui-layout.item_messages_pin", descKey: "settings-ui-layout.item_messages_pin_desc", icon: "pin", defaultVisibility: "pinned" },
       { id: "core/messages.refresh", titleKey: "settings-ui-layout.item_messages_refresh", descKey: "settings-ui-layout.item_messages_refresh_desc", icon: "retry", defaultVisibility: "pinned" },
@@ -1478,9 +1628,14 @@ export const WORKBENCH_REGIONS: readonly WorkbenchRegionDef[] = [
       { id: "default", titleKey: "settings-ui-layout.variant_file_browser_default", descKey: "settings-ui-layout.variant_file_browser_default_desc", thumb: "standard" },
       { id: "compact", titleKey: "settings-ui-layout.variant_file_browser_compact", descKey: "settings-ui-layout.variant_file_browser_compact_desc", thumb: "compact" },
     ],
+    limitConfig: {
+      labelKey: "settings-ui-layout.adopt_field_limit",
+      options: actionLimitOptions(13),
+    },
     items: [
       { id: "core/files.tree", titleKey: "settings-ui-layout.item_file_tree", descKey: "settings-ui-layout.item_file_tree_desc", icon: "sidebar", defaultVisibility: "more" },
       { id: "core/files.hidden-files", titleKey: "settings-ui-layout.item_file_hidden", descKey: "settings-ui-layout.item_file_hidden_desc", icon: "eye", defaultVisibility: "more" },
+      { id: "core/files.touched-only", titleKey: "settings-ui-layout.item_file_touched_only", descKey: "settings-ui-layout.item_file_touched_only_desc", icon: "fileDiff", defaultVisibility: "hidden" },
       { id: "core/files.new-folder", titleKey: "settings-ui-layout.item_file_new_folder", descKey: "settings-ui-layout.item_file_new_folder_desc", icon: "folder", defaultVisibility: "more" },
       { id: "core/files.new-text", titleKey: "settings-ui-layout.item_file_new_text", descKey: "settings-ui-layout.item_file_new_text_desc", icon: "file", defaultVisibility: "more" },
       { id: "core/files.upload", titleKey: "settings-ui-layout.item_file_upload", descKey: "settings-ui-layout.item_file_upload_desc", icon: "upload", defaultVisibility: "pinned" },
@@ -1507,6 +1662,10 @@ export const WORKBENCH_REGIONS: readonly WorkbenchRegionDef[] = [
       { id: "default", titleKey: "settings-ui-layout.variant_workspace_tabs_default", descKey: "settings-ui-layout.variant_workspace_tabs_default_desc", thumb: "standard" },
       { id: "compact", titleKey: "settings-ui-layout.variant_workspace_tabs_compact", descKey: "settings-ui-layout.variant_workspace_tabs_compact_desc", thumb: "compact" },
     ],
+    limitConfig: {
+      labelKey: "settings-ui-layout.adopt_field_limit",
+      options: actionLimitOptions(10),
+    },
     items: [
       { id: "core/files.workspace-browser", titleKey: "settings-ui-layout.item_ws_browser", descKey: "settings-ui-layout.item_ws_browser_desc", icon: "folder", defaultVisibility: "pinned" },
       { id: "core/files.workspace-git", titleKey: "settings-ui-layout.item_ws_git", descKey: "settings-ui-layout.item_ws_git_desc", icon: "git", defaultVisibility: "pinned" },
@@ -1534,6 +1693,10 @@ export const WORKBENCH_REGIONS: readonly WorkbenchRegionDef[] = [
       { id: "default", titleKey: "settings-ui-layout.variant_file_toolbar_default", descKey: "settings-ui-layout.variant_file_toolbar_default_desc", thumb: "standard" },
       { id: "compact", titleKey: "settings-ui-layout.variant_file_toolbar_compact", descKey: "settings-ui-layout.variant_file_toolbar_compact_desc", thumb: "compact" },
     ],
+    limitConfig: {
+      labelKey: "settings-ui-layout.adopt_field_limit",
+      options: actionLimitOptions(9),
+    },
     items: [
       { id: "core/files.view-mode", titleKey: "settings-ui-layout.item_file_view_mode", descKey: "settings-ui-layout.item_file_view_mode_desc", icon: "code", defaultVisibility: "pinned" },
       { id: "core/files.edit", titleKey: "settings-ui-layout.item_file_edit", descKey: "settings-ui-layout.item_file_edit_desc", icon: "pencil", defaultVisibility: "pinned" },
@@ -1564,6 +1727,21 @@ export const WORKBENCH_REGIONS: readonly WorkbenchRegionDef[] = [
     items: [],
   },
   {
+    id: "core/shell.side-workspace",
+    domain: "workspace",
+    scene: "files",
+    containerKind: "ordered_pinned",
+    owner: "ui_placements",
+    titleKey: "settings-ui-layout.slot_side_workspace",
+    descKey: "settings-ui-layout.slot_side_workspace_desc",
+    icon: "window",
+    clients: ["web"],
+    variants: [],
+    items: [
+      { id: "core/shell.side-workspace-new-tab", titleKey: "settings-ui-layout.item_side_workspace_new_tab", descKey: "settings-ui-layout.item_side_workspace_new_tab_desc", icon: "plus", defaultVisibility: "pinned" },
+    ],
+  },
+  {
     id: "core/terminal.history-and-pane-actions",
     domain: "workspace",
     scene: "terminal",
@@ -1577,6 +1755,10 @@ export const WORKBENCH_REGIONS: readonly WorkbenchRegionDef[] = [
       { id: "default", titleKey: "settings-ui-layout.variant_terminal_default", descKey: "settings-ui-layout.variant_terminal_default_desc", thumb: "standard" },
       { id: "compact", titleKey: "settings-ui-layout.variant_terminal_compact", descKey: "settings-ui-layout.variant_terminal_compact_desc", thumb: "compact" },
     ],
+    limitConfig: {
+      labelKey: "settings-ui-layout.adopt_field_limit",
+      options: actionLimitOptions(10),
+    },
     items: [
       { id: "core/terminal.new", titleKey: "settings-ui-layout.item_term_new", descKey: "settings-ui-layout.item_term_new_desc", icon: "plus", defaultVisibility: "pinned" },
       { id: "core/terminal.history", titleKey: "settings-ui-layout.item_term_history", descKey: "settings-ui-layout.item_term_history_desc", icon: "history", defaultVisibility: "pinned" },
@@ -1604,6 +1786,10 @@ export const WORKBENCH_REGIONS: readonly WorkbenchRegionDef[] = [
       { id: "default", titleKey: "settings-ui-layout.variant_inbox_default", descKey: "settings-ui-layout.variant_inbox_default_desc", thumb: "standard" },
       { id: "compact", titleKey: "settings-ui-layout.variant_inbox_compact", descKey: "settings-ui-layout.variant_inbox_compact_desc", thumb: "compact" },
     ],
+    limitConfig: {
+      labelKey: "settings-ui-layout.adopt_field_limit",
+      options: actionLimitOptions(7),
+    },
     items: [
       { id: "core/inbox.filters", titleKey: "settings-ui-layout.item_inbox_filters", descKey: "settings-ui-layout.item_inbox_filters_desc", icon: "filter", defaultVisibility: "pinned" },
       { id: "core/inbox.search", titleKey: "settings-ui-layout.item_inbox_search", descKey: "settings-ui-layout.item_inbox_search_desc", icon: "search", defaultVisibility: "pinned" },
@@ -1636,6 +1822,10 @@ export const WORKBENCH_REGIONS: readonly WorkbenchRegionDef[] = [
     variants: [
       { id: "default", titleKey: "settings-ui-layout.variant_inbox_detail_default", descKey: "settings-ui-layout.variant_inbox_detail_default_desc", thumb: "standard" },
     ],
+    limitConfig: {
+      labelKey: "settings-ui-layout.adopt_field_limit",
+      options: actionLimitOptions(4),
+    },
     items: [
       { id: "core/inbox.link-task", titleKey: "settings-ui-layout.item_inbox_link_task", descKey: "settings-ui-layout.item_inbox_link_task_desc", icon: "link", defaultVisibility: "pinned", compactVisibility: "more" },
       { id: "core/inbox.create-todo", titleKey: "settings-ui-layout.item_inbox_create_todo", descKey: "settings-ui-layout.item_inbox_create_todo_desc", icon: "todo", defaultVisibility: "pinned", compactVisibility: "more" },
@@ -1668,6 +1858,10 @@ export const WORKBENCH_REGIONS: readonly WorkbenchRegionDef[] = [
     variants: [
       { id: "default", titleKey: "settings-ui-layout.variant_overview_default", descKey: "settings-ui-layout.variant_overview_default_desc", thumb: "standard" },
     ],
+    limitConfig: {
+      labelKey: "settings-ui-layout.adopt_field_limit",
+      options: actionLimitOptions(1),
+    },
     items: [
       { id: "core/overview.follow-all", titleKey: "settings-ui-layout.item_overview_follow_all", descKey: "settings-ui-layout.item_overview_follow_all_desc", icon: "eye", defaultVisibility: "pinned" },
       {
@@ -1694,6 +1888,10 @@ export const WORKBENCH_REGIONS: readonly WorkbenchRegionDef[] = [
     variants: [
       { id: "default", titleKey: "settings-ui-layout.variant_tasks_board_default", descKey: "settings-ui-layout.variant_tasks_board_default_desc", thumb: "standard" },
     ],
+    limitConfig: {
+      labelKey: "settings-ui-layout.adopt_field_limit",
+      options: actionLimitOptions(2),
+    },
     items: [
       { id: "core/tasks.board-find", titleKey: "settings-ui-layout.item_tasks_board_find", descKey: "settings-ui-layout.item_tasks_board_find_desc", icon: "search", defaultVisibility: "pinned" },
       { id: "core/tasks.open-detail", titleKey: "settings-ui-layout.item_tasks_open_detail", descKey: "settings-ui-layout.item_tasks_open_detail_desc", icon: "external", defaultVisibility: "pinned" },
@@ -1712,6 +1910,10 @@ export const WORKBENCH_REGIONS: readonly WorkbenchRegionDef[] = [
     variants: [
       { id: "default", titleKey: "settings-ui-layout.variant_tasks_detail_default", descKey: "settings-ui-layout.variant_tasks_detail_default_desc", thumb: "standard" },
     ],
+    limitConfig: {
+      labelKey: "settings-ui-layout.adopt_field_limit",
+      options: actionLimitOptions(14),
+    },
     items: [
       { id: "core/tasks.split", titleKey: "settings-ui-layout.item_tasks_split", descKey: "settings-ui-layout.item_tasks_split_desc", icon: "branch", defaultVisibility: "hidden", releasedVisibility: "more" },
       { id: "core/tasks.merge", titleKey: "settings-ui-layout.item_tasks_merge", descKey: "settings-ui-layout.item_tasks_merge_desc", icon: "merge", defaultVisibility: "hidden", releasedVisibility: "more" },
@@ -1751,6 +1953,10 @@ export const WORKBENCH_REGIONS: readonly WorkbenchRegionDef[] = [
     icon: "clock",
     clients: ["web"],
     variants: [],
+    limitConfig: {
+      labelKey: "settings-ui-layout.adopt_field_limit",
+      options: actionLimitOptions(9),
+    },
     items: [
       {
         id: "core/schedules.new-routine",
@@ -1780,6 +1986,113 @@ export const WORKBENCH_REGIONS: readonly WorkbenchRegionDef[] = [
     ],
   },
   {
+    id: "core/schedules.attention",
+    domain: "workspace",
+    scene: "schedules",
+    containerKind: "ordered_pinned",
+    owner: "ui_placements",
+    titleKey: "settings-ui-layout.slot_schedules_attention",
+    descKey: "settings-ui-layout.slot_schedules_attention_desc",
+    icon: "flag",
+    clients: ["web"],
+    variants: [],
+    items: [
+      { id: "core/schedules.attention-open-chat", titleKey: "settings-ui-layout.item_schedules_att_open_chat", descKey: "settings-ui-layout.item_schedules_att_open_chat_desc", icon: "chat", defaultVisibility: "hidden", releasedVisibility: "pinned" },
+      { id: "core/schedules.attention-discuss-main", titleKey: "settings-ui-layout.item_schedules_att_discuss", descKey: "settings-ui-layout.item_schedules_att_discuss_desc", icon: "spark", defaultVisibility: "hidden", releasedVisibility: "pinned" },
+      { id: "core/schedules.attention-mark-handled", titleKey: "settings-ui-layout.item_schedules_att_handled", descKey: "settings-ui-layout.item_schedules_att_handled_desc", icon: "check", defaultVisibility: "hidden", releasedVisibility: "pinned" },
+      { id: "core/schedules.attention-mark-seen", titleKey: "settings-ui-layout.item_schedules_att_seen", descKey: "settings-ui-layout.item_schedules_att_seen_desc", icon: "eye", defaultVisibility: "hidden", releasedVisibility: "pinned" },
+      { id: "core/schedules.attention-toggle-quiet", titleKey: "settings-ui-layout.item_schedules_att_quiet", descKey: "settings-ui-layout.item_schedules_att_quiet_desc", icon: "bellOff", defaultVisibility: "hidden", releasedVisibility: "pinned" },
+    ],
+  },
+  {
+    id: "core/usage.task-outcomes",
+    domain: "workspace",
+    scene: "schedules",
+    containerKind: "ordered_pinned",
+    owner: "ui_placements",
+    titleKey: "settings-ui-layout.slot_task_outcomes",
+    descKey: "settings-ui-layout.slot_task_outcomes_desc",
+    icon: "gauge",
+    clients: ["web"],
+    variants: [],
+    items: [
+      { id: "core/usage.task-outcomes.filter-all", titleKey: "settings-ui-layout.item_outcomes_all", descKey: "settings-ui-layout.item_outcomes_all_desc", icon: "list", defaultVisibility: "hidden", releasedVisibility: "pinned" },
+      { id: "core/usage.task-outcomes.filter-upgraded", titleKey: "settings-ui-layout.item_outcomes_upgraded", descKey: "settings-ui-layout.item_outcomes_upgraded_desc", icon: "arrowUp", defaultVisibility: "hidden", releasedVisibility: "pinned" },
+      { id: "core/usage.task-outcomes.filter-unknown", titleKey: "settings-ui-layout.item_outcomes_unknown", descKey: "settings-ui-layout.item_outcomes_unknown_desc", icon: "info", defaultVisibility: "hidden", releasedVisibility: "pinned" },
+      { id: "core/usage.task-outcomes.filter-open", titleKey: "settings-ui-layout.item_outcomes_open", descKey: "settings-ui-layout.item_outcomes_open_desc", icon: "clock", defaultVisibility: "hidden", releasedVisibility: "pinned" },
+      { id: "core/usage.task-outcomes.nature-filter", titleKey: "settings-ui-layout.item_outcomes_nature", descKey: "settings-ui-layout.item_outcomes_nature_desc", icon: "filter", defaultVisibility: "hidden", releasedVisibility: "pinned" },
+      { id: "core/usage.task-outcomes.type-filter", titleKey: "settings-ui-layout.item_outcomes_type", descKey: "settings-ui-layout.item_outcomes_type_desc", icon: "tag", defaultVisibility: "hidden", releasedVisibility: "pinned" },
+      { id: "core/usage.task-outcomes.open-detail", titleKey: "settings-ui-layout.item_outcomes_detail", descKey: "settings-ui-layout.item_outcomes_detail_desc", icon: "external", defaultVisibility: "hidden", releasedVisibility: "pinned" },
+    ],
+  },
+  {
+    id: "core/media.online-meetings",
+    domain: "workspace",
+    scene: "overview",
+    containerKind: "ordered_pinned",
+    owner: "ui_placements",
+    titleKey: "settings-ui-layout.slot_online_meetings",
+    descKey: "settings-ui-layout.slot_online_meetings_desc",
+    icon: "video",
+    clients: ["web"],
+    variants: [],
+    items: [
+      {
+        id: "module/recording/online-meetings",
+        titleKey: "settings-ui-layout.item_online_meetings",
+        descKey: "settings-ui-layout.item_online_meetings_desc",
+        icon: "video",
+        defaultVisibility: "hidden",
+        management: {
+          labelKey: "settings-ui-layout.link_recording_module",
+          targetNameKey: "settings-ui-layout.item_online_meetings",
+          route: { category: "integrations", integrationSub: "builtin_module:recording", anchor: "meetings" },
+          assistantScoped: true,
+        },
+      },
+    ],
+  },
+  {
+    id: "core/media.health-starter",
+    domain: "workspace",
+    scene: "overview",
+    containerKind: "ordered_pinned",
+    owner: "ui_placements",
+    titleKey: "settings-ui-layout.slot_health_starter",
+    descKey: "settings-ui-layout.slot_health_starter_desc",
+    icon: "heart",
+    clients: ["web"],
+    variants: [],
+    items: [
+      {
+        id: "module/health/starter-prompts",
+        titleKey: "settings-ui-layout.item_health_starter_prompts",
+        descKey: "settings-ui-layout.item_health_starter_prompts_desc",
+        icon: "spark",
+        defaultVisibility: "pinned",
+        management: {
+          labelKey: "settings-ui-layout.link_health_module",
+          targetNameKey: "settings-ui-layout.item_health_starter_prompts",
+          route: { category: "integrations", integrationSub: "builtin_module:health" },
+          assistantScoped: true,
+        },
+      },
+      {
+        id: "module/health/starter-retry",
+        titleKey: "settings-ui-layout.item_health_starter_retry",
+        descKey: "settings-ui-layout.item_health_starter_retry_desc",
+        icon: "retry",
+        defaultVisibility: "pinned",
+        management: {
+          labelKey: "settings-ui-layout.link_health_module",
+          targetNameKey: "settings-ui-layout.item_health_starter_retry",
+          route: { category: "integrations", integrationSub: "builtin_module:health" },
+          assistantScoped: true,
+        },
+      },
+    ],
+  },
+  {
     id: "core/devices.actions",
     domain: "workspace",
     scene: "devices",
@@ -1790,6 +2103,10 @@ export const WORKBENCH_REGIONS: readonly WorkbenchRegionDef[] = [
     icon: "machine",
     clients: ["web"],
     variants: [],
+    limitConfig: {
+      labelKey: "settings-ui-layout.adopt_field_limit",
+      options: actionLimitOptions(7),
+    },
     items: [
       { id: "core/devices.view-mode", titleKey: "settings-ui-layout.item_devices_view_mode", descKey: "settings-ui-layout.item_devices_view_mode_desc", icon: "layers", defaultVisibility: "pinned" },
       { id: "core/devices.load-definition", titleKey: "settings-ui-layout.item_devices_load_definition", descKey: "settings-ui-layout.item_devices_load_definition_desc", icon: "info", defaultVisibility: "pinned" },
@@ -1818,6 +2135,10 @@ export const WORKBENCH_REGIONS: readonly WorkbenchRegionDef[] = [
     icon: "layers",
     clients: ["web"],
     variants: [],
+    limitConfig: {
+      labelKey: "settings-ui-layout.adopt_field_limit",
+      options: actionLimitOptions(9),
+    },
     items: [
       { id: "core/projects.space-history", titleKey: "settings-ui-layout.item_spaces_history", descKey: "settings-ui-layout.item_spaces_history_desc", icon: "clock", defaultVisibility: "pinned" },
       { id: "core/projects.space-new-chat", titleKey: "settings-ui-layout.item_spaces_new_chat", descKey: "settings-ui-layout.item_spaces_new_chat_desc", icon: "compose", defaultVisibility: "pinned" },
@@ -1841,6 +2162,10 @@ export const WORKBENCH_REGIONS: readonly WorkbenchRegionDef[] = [
     icon: "web",
     clients: ["web"],
     variants: [],
+    limitConfig: {
+      labelKey: "settings-ui-layout.adopt_field_limit",
+      options: actionLimitOptions(2),
+    },
     items: [
       { id: "core/web-and-document-preview.copy-link", titleKey: "settings-ui-layout.item_web_preview_copy_link", descKey: "settings-ui-layout.item_web_preview_copy_link_desc", icon: "link", defaultVisibility: "more" },
       { id: "core/web-and-document-preview.open-tab", titleKey: "settings-ui-layout.item_web_preview_open_tab", descKey: "settings-ui-layout.item_web_preview_open_tab_desc", icon: "external", defaultVisibility: "pinned" },
@@ -1861,6 +2186,10 @@ export const WORKBENCH_REGIONS: readonly WorkbenchRegionDef[] = [
     variants: [
       { id: "default", titleKey: "settings-ui-layout.variant_agents_default", descKey: "settings-ui-layout.variant_agents_default_desc", thumb: "standard" },
     ],
+    limitConfig: {
+      labelKey: "settings-ui-layout.adopt_field_limit",
+      options: actionLimitOptions(11),
+    },
     items: [
       { id: "core/agents.directory-search", titleKey: "settings-ui-layout.item_agents_dir_search", descKey: "settings-ui-layout.item_agents_dir_search_desc", icon: "search", defaultVisibility: "pinned" },
       { id: "core/agents.directory-filters", titleKey: "settings-ui-layout.item_agents_dir_filters", descKey: "settings-ui-layout.item_agents_dir_filters_desc", icon: "filter", defaultVisibility: "pinned" },
@@ -1956,6 +2285,10 @@ export const WORKBENCH_REGIONS: readonly WorkbenchRegionDef[] = [
     variants: [
       { id: "default", titleKey: "settings-ui-layout.variant_agents_default", descKey: "settings-ui-layout.variant_agents_default_desc", thumb: "standard" },
     ],
+    limitConfig: {
+      labelKey: "settings-ui-layout.adopt_field_limit",
+      options: actionLimitOptions(5),
+    },
     items: [
       { id: "core/agents.history-filter", titleKey: "settings-ui-layout.item_agents_hist_filter", descKey: "settings-ui-layout.item_agents_hist_filter_desc", icon: "filter", defaultVisibility: "pinned" },
       { id: "core/agents.history-resume", titleKey: "settings-ui-layout.item_agents_hist_resume", descKey: "settings-ui-layout.item_agents_hist_resume_desc", icon: "terminal", defaultVisibility: "pinned" },
@@ -1977,12 +2310,40 @@ export const WORKBENCH_REGIONS: readonly WorkbenchRegionDef[] = [
     variants: [
       { id: "default", titleKey: "settings-ui-layout.variant_agents_default", descKey: "settings-ui-layout.variant_agents_default_desc", thumb: "standard" },
     ],
+    limitConfig: {
+      labelKey: "settings-ui-layout.adopt_field_limit",
+      options: actionLimitOptions(5),
+    },
     items: [
       { id: "core/agents.board-select", titleKey: "settings-ui-layout.item_agents_board_select", descKey: "settings-ui-layout.item_agents_board_select_desc", icon: "check", defaultVisibility: "pinned" },
       { id: "core/agents.board-move", titleKey: "settings-ui-layout.item_agents_board_move", descKey: "settings-ui-layout.item_agents_board_move_desc", icon: "layers", defaultVisibility: "more" },
       { id: "core/agents.board-pin", titleKey: "settings-ui-layout.item_agents_board_pin", descKey: "settings-ui-layout.item_agents_board_pin_desc", icon: "pin", defaultVisibility: "more" },
       { id: "core/agents.board-rename", titleKey: "settings-ui-layout.item_agents_board_rename", descKey: "settings-ui-layout.item_agents_board_rename_desc", icon: "pencil", defaultVisibility: "more" },
       { id: "core/agents.board-reorder", titleKey: "settings-ui-layout.item_agents_board_reorder", descKey: "settings-ui-layout.item_agents_board_reorder_desc", icon: "arrowUp", defaultVisibility: "more" },
+    ],
+  },
+  {
+    id: "core/agents.launch-bar",
+    domain: "agents",
+    scene: "agents",
+    containerKind: "ordered_with_more",
+    owner: "ui_placements",
+    titleKey: "settings-ui-layout.slot_agents_launch_bar",
+    descKey: "settings-ui-layout.slot_agents_launch_bar_desc",
+    icon: "sliders",
+    clients: ["web"],
+    variants: [
+      { id: "default", titleKey: "settings-ui-layout.variant_agents_default", descKey: "settings-ui-layout.variant_agents_default_desc", thumb: "standard" },
+    ],
+    items: [
+      { id: "core/agents.launch-machine", titleKey: "settings-ui-layout.item_agents_launch_machine", descKey: "settings-ui-layout.item_agents_launch_machine_desc", icon: "machine", defaultVisibility: "pinned" },
+      { id: "core/agents.launch-workspace", titleKey: "settings-ui-layout.item_agents_launch_workspace", descKey: "settings-ui-layout.item_agents_launch_workspace_desc", icon: "folder", defaultVisibility: "pinned" },
+      { id: "core/agents.launch-empty-start", titleKey: "settings-ui-layout.item_agents_launch_empty_start", descKey: "settings-ui-layout.item_agents_launch_empty_start_desc", icon: "terminal", defaultVisibility: "pinned" },
+      { id: "core/agents.launch-recent-setups", titleKey: "settings-ui-layout.item_agents_launch_recent_setups", descKey: "settings-ui-layout.item_agents_launch_recent_setups_desc", icon: "clock", defaultVisibility: "pinned" },
+      { id: "core/agents.launch-worktree", titleKey: "settings-ui-layout.item_agents_launch_worktree", descKey: "settings-ui-layout.item_agents_launch_worktree_desc", icon: "branch", defaultVisibility: "more" },
+      { id: "core/agents.launch-compare-runs", titleKey: "settings-ui-layout.item_agents_launch_compare_runs", descKey: "settings-ui-layout.item_agents_launch_compare_runs_desc", icon: "layers", defaultVisibility: "more" },
+      { id: "core/agents.launch-project-document", titleKey: "settings-ui-layout.item_agents_launch_project_document", descKey: "settings-ui-layout.item_agents_launch_project_document_desc", icon: "file-text", defaultVisibility: "more" },
+      { id: "core/agents.launch-engine-host", titleKey: "settings-ui-layout.item_agents_launch_engine_host", descKey: "settings-ui-layout.item_agents_launch_engine_host_desc", icon: "terminal", defaultVisibility: "more" },
     ],
   },
 ];

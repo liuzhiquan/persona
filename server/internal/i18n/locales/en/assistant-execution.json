@@ -79,6 +79,7 @@
   "refusal_launcher_unknown": "Launcher \"{launcher}\" is not available on this computer.",
   "refusal_machine_no_candidate": "No online computer can run this launch right now.",
   "notice_pair_switched_readonly": "Switched from {skipped} (cannot enforce read-only) to {runtime} / {channel}.",
+  "notice_readonly_fallback": "[readonly fallback: preferred {preferred} lacks enforced read-only on this host; using {actual}]",
   "notice_pair_switched_signed_out": "You’re not signed in to {skipped}. Switched to {runtime} / {channel}.",
   "notice_pair_switched_unhealthy": "Skipped unhealthy {skipped} and routed to {runtime} / {channel}.",
   "notice_pair_used_unhealthy": "Starting on {runtime} / {channel} despite a recent health warning.",

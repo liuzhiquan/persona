@@ -23,6 +23,7 @@ type instruments struct {
 	extensionTime                                metric.Int64Histogram
 	webTiming, webShift                          metric.Int64Histogram
 	relayPulls                                   metric.Int64Counter
+	requestsOver, spansDropped                   metric.Int64Counter
 
 	extensionMu      sync.Mutex
 	extensionMethods map[string]map[string]bool // by extension id, the methods sent apart in this run
@@ -57,7 +58,8 @@ func newInstruments(m metric.Meter) *instruments {
 		extensionTime:  histogram(metricExtensionTime, 1, 5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000, 30000),
 		webTiming:      histogram(metricWebTiming, 50, 100, 200, 500, 1000, 2000, 2500, 4000, 8000, 15000, 30000),
 		webShift:       histogram(metricWebShift, 10, 50, 100, 250, 500, 1000),
-		relayPulls:     counter(metricRelayPulls)}
+		relayPulls:     counter(metricRelayPulls),
+		requestsOver:   counter(metricRequestsOver), spansDropped: counter(metricSpansDropped)}
 }
 
 // extensionMethod is method as extension id's calls send it: itself while it is one of the id's first

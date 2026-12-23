@@ -43,19 +43,36 @@ var CoreReservedRecordingReadRoutes = slices.Concat(
 	coreRecordingMediaHEAD,
 )
 
-// CoreReservedRecordingRoute says whether a request is one of the knowledge base's permanent recording routes.
+// CoreReservedRecordingRoutes stay with the Manager no matter what an extension declares under /recordings. The KB
+// delete removes the stored knowledge record; the three resident phone-sync entries share that authority or the
+// Assistant's settings. The collection's trailing-slash form is matched explicitly (and by the same per-segment
+// decoder as every other route).
+var CoreReservedRecordingRoutes = slices.Concat(
+	CoreReservedRecordingReadRoutes,
+	residentRecordingRoutes,
+)
+
+// CoreReservedRecordingRoute says whether a request is one of the permanent recording routes.
 func CoreReservedRecordingRoute(method, path string) bool {
 	// Every reserved route is below a recordings segment; keep this guard cheap for unrelated Hub traffic.
-	if !strings.Contains(path, "/recordings/") {
+	if !strings.Contains(path, "/recordings") {
 		return false
 	}
-	return extwire.MatchRoutePatterns(CoreReservedRecordingReadRoutes, method, path)
+	// ServeMux's exact-root marker spells the collection's trailing slash. The route matcher compares path segments
+	// and treats the empty final segment differently, so name this one form explicitly rather than letting the
+	// trailing-slash subtree reserve every recording child.
+	if method == http.MethodGet && path == "/api/v1/recordings/" {
+		return true
+	}
+	routes := slices.DeleteFunc(slices.Clone(CoreReservedRecordingRoutes), func(route string) bool {
+		return strings.Contains(route, "{$}")
+	})
+	return extwire.MatchRoutePatterns(routes, method, path)
 }
 
-// recordingAudioRoutes are all-day audio staging's upload switch and finished-part seal, served by the recording
-// module (day_audio_upload.go, meeting_audio.go there).
+// recordingAudioRoutes are the finished-part seal served by the recording module (meeting_audio.go). The all-day
+// upload switch is in residentRecordingRoutes: the Assistant owns that setting even while the candidate is active.
 var recordingAudioRoutes = []string{
-	"PUT /api/v1/recordings/day-audio-upload",
 	"POST /api/v1/recordings/{id}/audio/complete",
 }
 

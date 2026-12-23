@@ -20,7 +20,7 @@ import (
 
 // Host is what the naming takes from the rest of the assistant: the platform's base, and what it asks of the other
 // parts, each the root Service's member or helper it names (docs/server/architecture.md "The assistant root
-// package"). The root's agentnaming_wire.go implements it.
+// package"). kernel/assembly implements it with narrow root callbacks.
 type Host interface {
 	platform.Base
 	platform.Routes
@@ -75,7 +75,7 @@ func NewPrefs(on bool, limit, interval int) Prefs {
 }
 
 // Component is the naming on a Host, with the book the Service's agentNames field held before the move (#7891). A
-// Service gets it at its first use (the root's agentnaming_wire.go).
+// Service gets it at its first use; kernel/assembly constructs its Host.
 type Component struct {
 	host Host
 

@@ -16,7 +16,7 @@ import (
 
 // Host is what the memory merge report takes from the rest of the assistant: the platform's base, and what it asks of
 // the settings, the spaces and the pushes in its own words (docs/server/architecture.md "The assistant root package").
-// The root's memorymerge_wire.go implements it.
+// kernel/assembly supplies it; the root has no wire file of its own.
 type Host interface {
 	platform.Base
 

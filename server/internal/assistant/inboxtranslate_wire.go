@@ -12,7 +12,7 @@ import (
 )
 
 // Translation's component host and book-locked pass; the component is created on first use and a literal test Service starts with none.
-// Jobs are immutable snapshots; sameMailVersion and translateJobAllowed recheck the live item, mail version and visibility. The host's s field follows platform_host.go.
+// Jobs are immutable snapshots; sameMailVersion and translateJobAllowed recheck the live item, mail version and visibility, passing the stored item so a deletion cannot drop its quarantine marker. The host's s field follows platform_host.go.
 func (s *Service) inboxtranslate() *inboxtranslate.Component {
 	if c := s.inbox.translation.Load(); c != nil {
 		return c
@@ -46,18 +46,18 @@ type translateJob struct {
 }
 
 func (j translateJob) sameMailVersion(it *InboxItem) bool {
-	return it != nil && it.open() && it.Source == j.source && it.Last == j.last && it.BodyOf == j.last && it.UpdatedAt.Equal(j.updatedAt) && it.Mail != nil &&
-		it.Mail.AccountID == j.account && it.Mail.Mailbox == j.mailbox && it.Mail.Generation == j.generation && len(it.Mail.UIDs) > 0 && it.Mail.UIDs[len(it.Mail.UIDs)-1] == j.uid
+	return it != nil && it.open() && it.Source == j.source && it.Last == j.last && it.BodyOf == j.last && it.UpdatedAt.Equal(j.updatedAt) && it.Mail != nil && it.Mail.AccountID == j.account && it.Mail.Mailbox == j.mailbox && it.Mail.Generation == j.generation && len(it.Mail.UIDs) > 0 && it.Mail.UIDs[len(it.Mail.UIDs)-1] == j.uid
 }
 
 func (s *Service) translateJobAllowed(ctx context.Context, j translateJob) (bool, error) {
 	s.inbox.mu.Lock()
-	current := j.sameMailVersion(s.inbox.items[j.id])
+	it := s.inbox.items[j.id]
+	current := j.sameMailVersion(it) && !it.VisibilityExcluded
 	s.inbox.mu.Unlock()
 	if !current {
 		return false, nil
 	}
-	return s.inboxVisibilityModelAllowed(ctx, &InboxItem{ID: j.id, Source: j.source})
+	return s.inboxVisibilityModelAllowed(ctx, it)
 }
 
 // translateInbox translates what needs it, in the background, one pass at a time.

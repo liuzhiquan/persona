@@ -5,6 +5,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 func TestWakeBookConcurrentSafety(t *testing.T) {
@@ -108,5 +110,23 @@ func TestValidateA2ALaunchParams(t *testing.T) {
 				t.Fatalf("ValidateA2ALaunchParams(%s) err = %v, want %v", tc.name, err, tc.wantErr)
 			}
 		})
+	}
+}
+
+func TestA2AIdleRejectsRunningCompaction(t *testing.T) {
+	base := proto.Session{SessionID: "s1", Status: proto.StatusIdle}
+	if !A2AIdle(base) {
+		t.Fatal("plain idle session should be A2AIdle")
+	}
+	compacting := base
+	compacting.Compaction = &proto.Compaction{State: proto.CompactionRunning}
+	if A2AIdle(compacting) {
+		t.Fatal("session with CompactionRunning must not be A2AIdle")
+	}
+	done := base
+	done.Status = proto.StatusDone
+	done.Compaction = &proto.Compaction{State: proto.CompactionDone}
+	if !A2AIdle(done) {
+		t.Fatal("settled session after compaction should be A2AIdle")
 	}
 }

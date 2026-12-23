@@ -37,7 +37,7 @@ export function SpaceSupervisor({ track, conversations, loadError, onReload }: {
       written = true;
       await refreshSpaceTrack(track.slug);
       // This cache owns global progress; it must not mix spaces into sidebar directions.
-      if (!await refreshDirectionTree()) throw new Error(t("spaces.supervisor_refresh_failed"));
+      if (!await refreshDirectionTree({ force: true })) throw new Error(t("spaces.supervisor_refresh_failed"));
       if (alive.current) setSelected("");
     } catch (e) {
       if (alive.current) setFailure({ stage: written ? "refresh" : "write", id, original: errorText(e) });

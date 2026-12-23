@@ -19,6 +19,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/assistant/mcpdedup"
+	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -125,6 +126,87 @@ func RefuseCall(owner any, assistant bool, name, callerSpace string) (proto.Tool
 func BeforeCall(owner any, assistant bool, name, callerSpace string) (extTool bool, result proto.ToolResult, refuse bool) {
 	extTool = IsExtensionTool(owner, assistant, name)
 	if extTool && callerSpace != "" {
+		return true, NotOfferedResult(name), true
+	}
+	return extTool, proto.ToolResult{}, false
+}
+
+// SpaceBinding is the installation generation pinned to an isolated space. The manager verifies it; a non-empty
+// value here is only the host's claim.
+type SpaceBinding = connector.SpaceBinding
+
+// NewSpaceBinding builds the host's durable claim for one space.
+func NewSpaceBinding(space, kind, extension, installation string) SpaceBinding {
+	return connector.NewSpaceBinding(space, kind, extension, installation)
+}
+
+// SpaceOwner is the manager's authoritative space-binding view. ExtensionSpaceTool reports whether name is a
+// currently offered tool of the exact live installation named by binding, with its space grant and kind still
+// active. ExtensionSpaceBoundTool reports whether name belongs to an extension that contributes a space kind; such
+// tools are space products and are never offered in main or to coding Agents.
+type SpaceOwner interface {
+	ExtensionSpaceTool(name string, binding SpaceBinding) bool
+	ExtensionSpaceBoundTool(name string) bool
+}
+
+// SpaceBinder verifies a pinned space installation for host session actions.
+type SpaceBinder interface {
+	VerifySpaceExtension(ctx context.Context, binding SpaceBinding) bool
+}
+
+func spaceOwner(owner any) SpaceOwner {
+	o, _ := owner.(SpaceOwner)
+	return o
+}
+
+// IsOfferedTool reports whether name is a currently offered extension mcp_tools name, independent of whether the
+// caller is an assistant conversation or a coding Agent.
+func IsOfferedTool(owner any, name string) bool {
+	offered := ownerOffered(owner)
+	return offered != nil && offered.ExtensionAssistantTool(name)
+}
+
+// SpaceCallAllowed applies the same binding decision to discovery and direct invocation. Non-extension tools are not
+// this boundary's concern. Ordinary extension tools keep their existing main-space behavior; a tool belonging to a
+// space-kind extension is allowed only in the matching verified space and only to an assistant conversation. An
+// unknown space fails closed for every assistant extension tool.
+func SpaceCallAllowed(owner any, assistant bool, name, space string, known bool, binding SpaceBinding) bool {
+	if !IsOfferedTool(owner, name) {
+		return true
+	}
+	so := spaceOwner(owner)
+	spaceBound := so != nil && so.ExtensionSpaceBoundTool(name)
+	if !assistant {
+		return !spaceBound // coding Agents never receive a space product's tools
+	}
+	if !known {
+		return false
+	}
+	if space == "" {
+		return !spaceBound
+	}
+	if binding.Space() != "" && binding.Space() != space {
+		return false
+	}
+	return so != nil && binding.Valid() && so.ExtensionSpaceTool(name, binding)
+}
+
+// FilterSpaceTools removes extension tools the caller's space does not authorize. It is the discovery half of
+// SpaceCallAllowed; direct calls run the same predicate and the manager rechecks it atomically against the live offer.
+func FilterSpaceTools(tools []proto.Tool, owner any, assistant bool, space string, known bool, binding SpaceBinding) []proto.Tool {
+	if owner == nil {
+		return tools
+	}
+	return slices.DeleteFunc(tools, func(t proto.Tool) bool {
+		return IsOfferedTool(owner, t.Name) && !SpaceCallAllowed(owner, assistant, t.Name, space, known, binding)
+	})
+}
+
+// BeforeSpaceCall is BeforeCall with verified space binding and unknown-space handling. extTool is true for every
+// offered mcp_tools name so the root attaches connector context; refuse carries the model-facing denial.
+func BeforeSpaceCall(owner any, assistant bool, name, space string, known bool, binding SpaceBinding) (extTool bool, result proto.ToolResult, refuse bool) {
+	extTool = IsOfferedTool(owner, name)
+	if extTool && !SpaceCallAllowed(owner, assistant, name, space, known, binding) {
 		return true, NotOfferedResult(name), true
 	}
 	return extTool, proto.ToolResult{}, false

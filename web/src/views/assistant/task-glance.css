@@ -1,0 +1,21 @@
+/* A task at a glance (TaskGlance.tsx, CriterionLine.tsx). Loaded with the card, so none of it is on the first screen. */
+.task-glance-cells {
+  display: flex;
+  flex-direction: column;
+}
+.task-glance-cells > * + * { border-top: 1px solid var(--line); }
+
+/* side by side where there is room; the state has the longest words */
+@container (min-width: 36rem) {
+  .task-glance-cells { flex-direction: row; }
+  .task-glance-cells > * { flex: 4; }
+  .task-glance-cells > :first-child { flex: 5; }
+  .task-glance-cells > .task-glance-progress { flex: 3; }
+  .task-glance-cells > * + * { border-top: 0; border-inline-start: 1px solid var(--line); }
+}
+
+.task-description .prose-j { color: var(--ink-2); }
+
+@media (pointer: coarse) {
+  .criterion-head { padding-block: 0.75rem; }
+}

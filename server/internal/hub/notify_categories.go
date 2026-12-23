@@ -1,7 +1,7 @@
 package hub
 
 import (
-	"github.com/nwverse/persona/server/internal/extwire"
+	"github.com/nwverse/persona/server/internal/hub/pushburst"
 )
 
 // Alert category resolution for POST /api/v1/notify (#13402, design section 6.4). An extension's manager reports the
@@ -13,8 +13,8 @@ import (
 // Stable machine-readable codes for the two category refusals (apierr.WriteCode). They are untyped string constants
 // like the hub's other error codes; the protocol docs list them with the POST /api/v1/notify row.
 const (
-	codeCategoryRequired = "category_required"
-	codeUnknownCategory  = "unknown_category"
+	codeCategoryRequired = pushburst.AlertCategoryRequired
+	codeUnknownCategory  = pushburst.AlertUnknownCategory
 )
 
 // alertCategory resolves one notify request's category against the report of the caller's manager
@@ -30,33 +30,7 @@ const (
 //  5. the category is switched off: off=true, and the caller answers {sent:false, reason:"muted"};
 //  6. otherwise the priority is returned and the alert is delivered.
 func (h *Hub) alertCategory(manager, extension, category string) (priority string, off bool, code string) {
-	r := h.extReportOf(manager)
-	if r == nil || !r.NotifyCategoriesDeclared {
-		return "", false, ""
-	}
-	var cats []extwire.ExtensionAlertCategory
-	for _, c := range r.NotifyCategories {
-		if string(c.Extension) == extension {
-			cats = append(cats, c)
-		}
-	}
-	if category == "" {
-		if len(cats) > 0 {
-			return "", false, codeCategoryRequired
-		}
-		return "", false, ""
-	}
-	// The extension declares no categories in this report: accept the named category unchecked (case 2).
-	if len(cats) == 0 {
-		return "", false, ""
-	}
-	for _, c := range cats {
-		if string(c.ID) != category {
-			continue
-		}
-		return string(c.Priority), !c.Enabled, ""
-	}
-	return "", false, codeUnknownCategory
+	return pushburst.ResolveAlertCategory(h.extReportOf(manager), extension, category)
 }
 
 // categoryCodeMessage is the short English error text for a category refusal code. It is never localized here: the

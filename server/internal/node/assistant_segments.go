@@ -9,8 +9,8 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
 	"github.com/nwverse/persona/server/internal/proto"
-	"github.com/nwverse/persona/server/internal/sessionexec/assistant"
 )
 
 const segmentInputReceiptCap = assistant.ReceiptCap
@@ -204,6 +204,9 @@ func (n *Node) assistantSegment(ctx context.Context, method string, raw json.Raw
 	}
 	if err := n.state.loaded(ctx); err != nil {
 		return nil, err
+	}
+	if v, _ := p["visitor"].(bool); v {
+		return nil, refusal("visitor_unsupported", "Visitor sessions cannot prepare a conversation segment.", nil)
 	}
 	if id, ok := n.segmentReceipt(operation); ok {
 		return map[string]any{"session_id": id, "prepared": true}, nil

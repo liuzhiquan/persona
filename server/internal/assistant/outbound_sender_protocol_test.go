@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/nwverse/persona/server/internal/assistant/approvaldurable"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -1246,7 +1247,7 @@ func TestMessageSendNumericUserIDDualConnectorParityAndReplay(t *testing.T) {
 		}
 		cloned := cloneCompositeBotMessages([]*compositeBotMessage{validated})
 		validated.PlainTextMentions[0] = "@Mutated"
-		preview := formatCompositeFollowUpPreview(i18n.En, 0, "Confirm", cloned[0], "Synthetic Release Group (oc_synthetic_group)", false)
+		preview := approvaldurable.FormatCompositeFollowUpPreview(i18n.En, 0, "Confirm", cloned[0], "Synthetic Release Group (oc_synthetic_group)", false)
 		if !strings.Contains(preview, "Mentions: @Bob") || !strings.Contains(preview, "Plain-text @ (no real mention): @Alice Chen") {
 			t.Fatalf("composite preview = %q", preview)
 		}

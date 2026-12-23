@@ -117,170 +117,8 @@ func TestDoctorLegacyOutputGolden(t *testing.T) {
 	}
 	var textOut strings.Builder
 	PrintDoctor(&textOut, rep)
-	const wantJSON = `{
-  "ok": false,
-  "dir": "/persona-test/node",
-  "checks": [
-    {
-      "name": "node.sock",
-      "status": "fail",
-      "state": "",
-      "detail": "不存在",
-      "hint": "这台电脑上的 Persona 没在监听：hook 和 MCP 会静默退回终端。确认 Persona 服务器已连上这台电脑；重启这台电脑上的 Persona 会重建",
-      "items": []
-    },
-    {
-      "name": "runtime.sock",
-      "status": "warn",
-      "state": "",
-      "detail": "不存在",
-      "hint": "这台电脑上的 Persona 没在监听：DSH、pi 这类 runtime 连不上；没用到可忽略",
-      "items": []
-    },
-    {
-      "name": "claude-settings.json",
-      "status": "fail",
-      "state": "missing",
-      "detail": "不存在",
-      "hint": "Persona 启动的会话收不到手机上的提问和审批；重启这台电脑上的 Persona 或运行 personad node doctor --fix",
-      "items": [
-        "missing claude-settings.json"
-      ]
-    },
-    {
-      "name": "claude-hooks",
-      "status": "fail",
-      "state": "missing",
-      "detail": "不存在",
-      "hint": "Persona 启动的会话收不到手机上的提问和审批；重启这台电脑上的 Persona 或运行 personad node doctor --fix",
-      "items": [
-        "missing claude-hooks/.claude-plugin/plugin.json",
-        "missing claude-hooks/hooks/hooks.json",
-        "missing claude-live-replies/.claude-plugin/plugin.json",
-        "missing claude-live-replies/hooks/hooks.json"
-      ]
-    },
-    {
-      "name": "assistant-settings.json",
-      "status": "fail",
-      "state": "missing",
-      "detail": "不存在",
-      "hint": "Persona 启动的会话收不到手机上的提问和审批；重启这台电脑上的 Persona 或运行 personad node doctor --fix",
-      "items": [
-        "missing assistant-settings.json"
-      ]
-    },
-    {
-      "name": "assistant-hooks",
-      "status": "fail",
-      "state": "missing",
-      "detail": "不存在",
-      "hint": "Persona 启动的会话收不到手机上的提问和审批；重启这台电脑上的 Persona 或运行 personad node doctor --fix",
-      "items": [
-        "missing assistant-hooks/.claude-plugin/plugin.json",
-        "missing assistant-hooks/hooks/hooks.json"
-      ]
-    },
-    {
-      "name": "mcp.json",
-      "status": "fail",
-      "state": "missing",
-      "detail": "不存在",
-      "hint": "Persona 启动的会话收不到手机上的提问和审批；重启这台电脑上的 Persona 或运行 personad node doctor --fix",
-      "items": [
-        "missing mcp.json"
-      ]
-    },
-    {
-      "name": "agent-plugin",
-      "status": "warn",
-      "state": "missing",
-      "detail": "不存在",
-      "hint": "Persona 启动的 Agent 没有 persona-office 技能；重启这台电脑上的 Persona 或运行 personad node doctor --fix",
-      "items": [
-        "missing"
-      ]
-    },
-    {
-      "name": "command-paths",
-      "status": "warn",
-      "state": "",
-      "detail": "没有可检查的生成文件",
-      "hint": "先让这台电脑上的 Persona 启动一次，或运行 personad node doctor --fix",
-      "items": []
-    },
-    {
-      "name": "claude-version",
-      "status": "warn",
-      "state": "",
-      "detail": "2.0.9（低于 2.1.0，不支持 --plugin-dir）",
-      "hint": "hooks 退回 --settings，persona-office 技能不可用；升级 Claude Code",
-      "items": []
-    },
-    {
-      "name": "herdr",
-      "status": "warn",
-      "state": "",
-      "detail": "找不到 herdr 的 socket 位置",
-      "hint": "设了 HERDR_SOCKET_PATH 的话确认它指向 herdr；这台电脑的引擎不是 herdr 时可忽略",
-      "items": []
-    },
-    {
-      "name": "global-permission-hooks",
-      "status": "ok",
-      "state": "",
-      "detail": "没有全局 settings.json",
-      "hint": "",
-      "items": []
-    },
-    {
-      "name": "agent-sandbox",
-      "status": "ok",
-      "state": "",
-      "detail": "未开启（默认关闭）；工具不可用：bwrap unavailable",
-      "hint": "",
-      "items": []
-    },
-    {
-      "name": "launchd-process-type",
-      "status": "ok",
-      "state": "",
-      "detail": "没有 Persona 后台服务的 LaunchAgent（这台电脑上的 Persona 经 ssh 启动，或者没装）",
-      "hint": "",
-      "items": []
-    },
-    {
-      "name": "path-access",
-      "status": "warn",
-      "state": "",
-      "detail": "读 /persona-test/work 超过 3s 没有返回：在这里启动的 Claude 会停在 Loading commands and agents，等不到 SessionStart",
-      "hint": "检查这个路径的权限，或者它所在的挂载（网络盘、FUSE）是否还有响应；或者把目录挪到别处",
-      "items": [
-        "卡住（3s 没有返回）：/persona-test/work（工作目录）"
-      ]
-    }
-  ],
-  "fixed": []
-}
-`
-	const wantText = `node 自检（/persona-test/node）
-有问题｜node.sock：不存在；这台电脑上的 Persona 没在监听：hook 和 MCP 会静默退回终端。确认 Persona 服务器已连上这台电脑；重启这台电脑上的 Persona 会重建
-注意｜runtime.sock：不存在；这台电脑上的 Persona 没在监听：DSH、pi 这类 runtime 连不上；没用到可忽略
-有问题｜claude-settings.json：不存在；Persona 启动的会话收不到手机上的提问和审批；重启这台电脑上的 Persona 或运行 personad node doctor --fix
-有问题｜claude-hooks：不存在；Persona 启动的会话收不到手机上的提问和审批；重启这台电脑上的 Persona 或运行 personad node doctor --fix
-有问题｜assistant-settings.json：不存在；Persona 启动的会话收不到手机上的提问和审批；重启这台电脑上的 Persona 或运行 personad node doctor --fix
-有问题｜assistant-hooks：不存在；Persona 启动的会话收不到手机上的提问和审批；重启这台电脑上的 Persona 或运行 personad node doctor --fix
-有问题｜mcp.json：不存在；Persona 启动的会话收不到手机上的提问和审批；重启这台电脑上的 Persona 或运行 personad node doctor --fix
-注意｜agent-plugin：不存在；Persona 启动的 Agent 没有 persona-office 技能；重启这台电脑上的 Persona 或运行 personad node doctor --fix
-注意｜command-paths：没有可检查的生成文件；先让这台电脑上的 Persona 启动一次，或运行 personad node doctor --fix
-注意｜claude-version：2.0.9（低于 2.1.0，不支持 --plugin-dir）；hooks 退回 --settings，persona-office 技能不可用；升级 Claude Code
-注意｜herdr：找不到 herdr 的 socket 位置；设了 HERDR_SOCKET_PATH 的话确认它指向 herdr；这台电脑的引擎不是 herdr 时可忽略
-正常｜global-permission-hooks：没有全局 settings.json
-正常｜agent-sandbox：未开启（默认关闭）；工具不可用：bwrap unavailable
-正常｜launchd-process-type：没有 Persona 后台服务的 LaunchAgent（这台电脑上的 Persona 经 ssh 启动，或者没装）
-注意｜path-access：读 /persona-test/work 超过 3s 没有返回：在这里启动的 Claude 会停在 Loading commands and agents，等不到 SessionStart；检查这个路径的权限，或者它所在的挂载（网络盘、FUSE）是否还有响应；或者把目录挪到别处
-共 15 项：3 正常，6 注意，6 有问题
-`
+	wantJSON := readDoctorGolden(t, "doctor_legacy_output.json")
+	wantText := readDoctorGolden(t, "doctor_legacy_output.txt")
 	if jsonOut.String() != wantJSON || textOut.String() != wantText {
 		t.Fatalf("JSON:\n%s\nTEXT:\n%s", jsonOut.String(), textOut.String())
 	}
@@ -299,6 +137,15 @@ func TestDoctorLegacyOutputGolden(t *testing.T) {
 			}
 		})
 	}
+}
+
+func readDoctorGolden(t *testing.T, name string) string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("testdata", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
 }
 
 func setDoctorTestTerminal(t *testing.T, locale string) {

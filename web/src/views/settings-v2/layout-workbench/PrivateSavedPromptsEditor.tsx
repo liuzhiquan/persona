@@ -126,7 +126,7 @@ export function PrivateSavedPromptsEditor({
           setDropTarget(null);
         }}
       >
-        <div className="uil-linear-main" title={entry.text || displayLabel}>
+        <div className="uil-linear-main">
           <button
             type="button"
             className="uil-drag-handle"
@@ -149,8 +149,16 @@ export function PrivateSavedPromptsEditor({
           <span className="uil-linear-icon">
             <Icon name="spark" size={14} stroke={1.85} />
           </span>
-          <span className="uil-linear-name">{displayLabel}</span>
-          {!compact && entry.text && <span className="uil-linear-sub">{entry.text}</span>}
+          <div className="uil-linear-copy">
+            <div className="uil-linear-title-line">
+              <span className="uil-linear-name">{displayLabel}</span>
+            </div>
+            {entry.text && (
+              <span className="uil-linear-sub" data-deck-desc={entry.id}>
+                {entry.text}
+              </span>
+            )}
+          </div>
         </div>
 
         <div className="uil-linear-state">

@@ -1782,6 +1782,12 @@ that comparison lie:
   `run` without `pass`/`fail`/`skip`, and a goroutine leaked by an earlier test panics inside the next test. Check
   unfinished tests (and a `panic:` printed outside any test, as by `TestMain`) as well as failed ones; a `-skip` of
   the base-red test that started it hides all of these.
+- **A test that really execs a program that exits 0 ends its package as `ok`, with no unfinished test.** The program's
+  exit status becomes the test binary's, and test2json gives the final `pass` to the test that was running. The only
+  sign is that the package has no result of its own. One such test in `internal/hub` stopped the package at 319 of
+  3,121 tests and hid an earlier failure. `h.slot, h.upd = slot, newUpdater(h)` caused it: `newUpdater` runs before `h.slot` is set,
+  so it kept the real exec. `scripts/ci/server-shards.py` now fails such a run. Go itself panics on `os.Exit(0)` inside
+  a test, but has no guard for an exec.
 - **A `go` command can leave a process behind that recreates its `HOME`.** With telemetry in its default local mode,
   every `go` command starts a detached telemetry child (output to `/dev/null`, so it does not hold the caller's pipe)
   that nothing waits for; if it runs after the caller removed a temporary `HOME`, its `os.MkdirAll` creates

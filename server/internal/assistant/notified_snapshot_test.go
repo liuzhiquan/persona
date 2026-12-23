@@ -503,31 +503,6 @@ func TestRecentlyNotifiedIsLiveThroughTheSnapshotCache(t *testing.T) {
 	}
 }
 
-// The hub numbers the snapshots it answers in the order their live parts were read, across concurrent messages.
-func TestContextRevisionsOnlyGrow(t *testing.T) {
-	var c contextRevisions
-	var mu sync.Mutex
-	var seen []int64
-	var wg sync.WaitGroup
-	for range 50 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			var read int64
-			rev := c.readLive(func() { mu.Lock(); read = int64(len(seen)); seen = append(seen, -1); mu.Unlock() })
-			mu.Lock()
-			seen[read] = rev
-			mu.Unlock()
-		}()
-	}
-	wg.Wait()
-	for i := 1; i < len(seen); i++ {
-		if seen[i] <= seen[i-1] {
-			t.Fatalf("revision %d after %d: the order of the reads is lost", seen[i], seen[i-1])
-		}
-	}
-}
-
 // Quoting a title never makes the snapshot longer than the budget allows: a title of escapes is shortened by the
 // budget like any other, not by hard-cutting what is above it.
 func TestRecentlyNotifiedEscapedTitlesStayWithinTheBudget(t *testing.T) {

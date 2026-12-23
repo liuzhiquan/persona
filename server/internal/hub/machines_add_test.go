@@ -430,7 +430,7 @@ func TestAdminAddUsesTheSameFunction(t *testing.T) {
 // adminMachinesRequest calls the admin page's computer routes as a signed-in admin (admin_test.go tests the sign-in).
 func adminMachinesRequest(h *Hub, method, path, body string) *httptest.ResponseRecorder {
 	mux := http.NewServeMux()
-	h.adminMachineRoutes(mux)
+	h.adminCore().RegisterMachineRoutes(mux, h.machineRevokeDeps)
 	w := httptest.NewRecorder()
 	mux.ServeHTTP(w, httptest.NewRequest(method, path, strings.NewReader(body)))
 	return w

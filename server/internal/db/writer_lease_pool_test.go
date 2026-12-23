@@ -43,6 +43,10 @@ func TestControlContextRoutesToControlPool(t *testing.T) {
 	if got := legacy.pick(WithRole(t.Context(), PoolLease)); got != ctl {
 		t.Fatalf("lease fallback picked %v, want ctl", got.role)
 	}
+	// Without its own pool extension work goes to the background one, never the foreground.
+	if got := g.pick(WithRole(t.Context(), PoolExtension)); got != bg {
+		t.Fatalf("extension fallback picked %v, want bg", got.role)
+	}
 
 	// Single-pool databases without a control role fall back to primary.
 	single := &guardedPool{primary: fg}

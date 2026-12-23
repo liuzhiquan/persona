@@ -115,9 +115,15 @@ type Options struct {
 	// AssistantSocket serves the assistant's WebSocket routes (assistantwire.SocketRoutes: a meeting's audio socket),
 	// which the hub relays here over a relay stream like the extensions' routes; nil: they are 404 (tests).
 	AssistantSocket http.HandlerFunc
+	// AudioStreamAdmission applies the Manager writer-lease gate before a migratable audio WebSocket is proxied to a
+	// candidate extension. The legacy Assistant socket applies the same gate itself. nil (tests) admits directly.
+	AudioStreamAdmission func() (release func(), ok bool)
 	// RecordingCapture returns the assistant's server-internal meeting capture port; nil when the recording module
 	// is absent or switched off (tests).
 	RecordingCapture func() recordinghost.Capture
+	// RecordingBridge returns the independent host-Ports provider for the recording UDS seams. It does not depend on
+	// a live legacy Capture; nil falls back to type-asserting RecordingCapture for older embedders.
+	RecordingBridge func() any
 	// TranscriptionChanged invalidates the assistant's availability cache after an extension registry change.
 	// It must not block or call back into the registry; nil means no observer.
 	TranscriptionChanged func()
