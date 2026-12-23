@@ -89,6 +89,11 @@ type startRequest struct {
 	MessageSource string
 	SourceTitle   string
 	CWD           string
+	// Mode and DomainRef select the host's bound-session contract when the
+	// AgentPort is backed by the private session UDS (main, followup, room,
+	// agent).
+	Mode      string
+	DomainRef string
 }
 
 // StartRequest is the exported alias of the start command.
@@ -113,10 +118,21 @@ type sendRequest struct {
 	ResumeOnly    bool
 	MessageSource string
 	SourceTitle   string
+	Mode          string
+	DomainRef     string
 }
 
 // SendRequest is the exported alias of the send command.
 type SendRequest = sendRequest
+
+// JustMeHost is an optional capability of an AgentPort backed by the host's
+// bound-session port: the host owns the Just-me mark and send atomicity, so the
+// service delegates the whole operation rather than taking a second mark. The
+// bool reports whether the port handled the call; false falls back to the
+// legacy markLease path (fakes and pre-host adapters).
+type JustMeHost interface {
+	SendJustMeBound(ctx context.Context, in justMeInput, text, msgID string) (justMeResult, bool, error)
+}
 
 // AgentPort is the minimal strong-typed node/agent command surface. The host
 // adapter maps these onto StartSignedIn/SendParams and the room stop frame.

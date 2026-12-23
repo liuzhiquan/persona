@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"strconv"
@@ -42,44 +41,31 @@ type recordingAPI struct {
 func newRecordingAPI(app *runtimeApp) http.Handler {
 	api := &recordingAPI{app: app, mux: http.NewServeMux()}
 	api.routes()
-	return api.mux
+	return api.withAdmission(api.mux)
 }
 
 func (a *recordingAPI) routes() {
 	const root = recordingAPIPrefix
 	a.mux.HandleFunc("PUT "+root+"/{id}", a.handlePut)
-	a.mux.HandleFunc("DELETE "+root+"/{id}", capabilityUnavailable("recording_delete"))
-	a.mux.HandleFunc("GET "+root, capabilityUnavailable("recording_list_projection"))
-	a.mux.HandleFunc("GET "+root+"/{$}", capabilityUnavailable("recording_list_projection"))
-	a.mux.HandleFunc("POST "+root+"/{id}/minutes", capabilityUnavailable("minutes_arm"))
-	a.mux.HandleFunc("POST "+root+"/{id}/minutes/todos", capabilityUnavailable("task_creation"))
+	a.mux.HandleFunc("POST "+root+"/{id}/minutes", a.handleMinutes)
+	a.mux.HandleFunc("POST "+root+"/{id}/minutes/todos", a.handleMinutesTodos)
 	a.mux.HandleFunc("PUT "+root+"/{id}/title", a.handleRename)
 	a.mux.HandleFunc("POST "+root+"/{id}/segments", a.handleAppend)
 	a.mux.HandleFunc("POST "+root+"/{id}/live", a.handleLiveAppend)
 	a.mux.HandleFunc("GET "+root+"/{id}/live", a.handleLiveGet)
-	a.mux.HandleFunc("POST "+root+"/{id}/ask", capabilityUnavailable("meeting_answer"))
+	a.mux.HandleFunc("POST "+root+"/{id}/ask", a.handleAsk)
 	a.mux.HandleFunc("PUT "+root+"/{id}/private", a.handlePrivate)
-	a.mux.HandleFunc("POST "+root+"/{id}/just-me", capabilityUnavailable("agent_conversation"))
-	a.mux.HandleFunc("POST "+root+"/{id}/followup", capabilityUnavailable("followup_recovery"))
-	a.mux.HandleFunc("POST "+root+"/{id}/handoff", capabilityUnavailable("agent_handoff"))
+	a.mux.HandleFunc("POST "+root+"/{id}/just-me", a.handleJustMe)
+	a.mux.HandleFunc("POST "+root+"/{id}/followup", a.handleFollowup)
+	a.mux.HandleFunc("POST "+root+"/{id}/handoff", a.handleHandoff)
 	a.mux.HandleFunc("POST "+root+"/{id}/photos", a.handlePhotoAdd)
 	a.mux.HandleFunc("DELETE "+root+"/{id}/photos/{n}", a.handlePhotoDelete)
 	a.mux.HandleFunc("POST "+root+"/{id}/speakers", a.handleSpeakersEdit)
 	a.mux.HandleFunc("PUT "+root+"/{id}/speakers/turns", a.handleSpeakerTurnsImport)
 	a.mux.HandleFunc("POST "+root+"/{id}/stop", a.handleStop)
-	a.mux.HandleFunc("POST "+root+"/{id}/keep", capabilityUnavailable("meeting_guard"))
+	a.mux.HandleFunc("POST "+root+"/{id}/keep", a.handleKeep)
 	a.mux.HandleFunc("PUT "+root+"/{id}/attendance", a.handleAttendance)
 	a.registerAudioRoutes()
-}
-
-// capabilityUnavailable is the fail-closed response for legacy orchestration
-// whose host authority is not part of the C5 extension grant. It never reports
-// a fabricated side effect.
-func capabilityUnavailable(capability string) http.HandlerFunc {
-	return func(w http.ResponseWriter, _ *http.Request) {
-		writeAPIError(w, http.StatusServiceUnavailable, "recording_host_capability_unavailable",
-			fmt.Sprintf("%s is not exposed to the recording extension", capability))
-	}
 }
 
 type recordingUploadWire struct {
@@ -97,8 +83,11 @@ type recordingUploadWire struct {
 	Kind             docwriter.Kind               `json:"kind"`
 	Calendar         *recwire.Calendar            `json:"calendar,omitempty"`
 	Attendance       json.RawMessage              `json:"attendance,omitempty"`
-	AttendingSession *docwriter.SessionRef        `json:"attending_session,omitempty"`
-	Private          *bool                        `json:"private,omitempty"`
+	AttendingSession json.RawMessage              `json:"attending_session,omitempty"`
+	Private          json.RawMessage              `json:"private,omitempty"`
+	Room             json.RawMessage              `json:"room,omitempty"`
+	Transcription    json.RawMessage              `json:"transcription,omitempty"`
+	Timeline         json.RawMessage              `json:"timeline,omitempty"`
 	Day              string                       `json:"day,omitempty"`
 	TZ               string                       `json:"tz,omitempty"`
 	Part             int                          `json:"part,omitempty"`
@@ -106,24 +95,43 @@ type recordingUploadWire struct {
 	Space            string                       `json:"space,omitempty"`
 }
 
+type putRoomWire struct {
+	State     string `json:"state"`
+	MachineID string `json:"machine_id,omitempty"`
+	SessionID string `json:"session_id,omitempty"`
+	Problem   string `json:"problem,omitempty"`
+}
+
 type putRecordingResponse struct {
-	ID                string `json:"id"`
-	Revision          int64  `json:"revision"`
-	Status            string `json:"status"`
-	Attendance        string `json:"attendance"`
-	Stop              bool   `json:"stop,omitempty"`
-	Base              int64  `json:"base,omitempty"`
-	Next              int    `json:"next,omitempty"`
-	AttendanceProblem string `json:"attendance_problem,omitempty"`
+	ID                   string       `json:"id"`
+	Revision             int64        `json:"revision"`
+	Status               string       `json:"status"`
+	Attendance           string       `json:"attendance"`
+	Stop                 bool         `json:"stop,omitempty"`
+	Base                 int64        `json:"base,omitempty"`
+	Next                 int          `json:"next,omitempty"`
+	AttendanceProblem    string       `json:"attendance_problem,omitempty"`
+	Name                 string       `json:"name,omitempty"`
+	NameSource           string       `json:"name_source,omitempty"`
+	Transcription        string       `json:"transcription,omitempty"`
+	TranscriptionProblem string       `json:"transcription_problem,omitempty"`
+	Room                 *putRoomWire `json:"room,omitempty"`
 }
 
 func (a *recordingAPI) handlePut(w http.ResponseWriter, r *http.Request) {
+	if strings.EqualFold(strings.TrimSpace(r.PathValue("id")), "day-audio-upload") {
+		// The day-audio setting is a resident Core route, never PUT /{id}.
+		writeAPIError(w, http.StatusNotFound, "recording_http_not_declared", "recording_http_not_declared")
+		return
+	}
 	var in recordingUploadWire
 	if !decodeRecordingJSON(w, r, &in, maxRecordingJSON) {
 		return
 	}
-	if strings.TrimSpace(in.Space) != "" || in.AttendingSession != nil || in.Private != nil {
-		capabilityUnavailable("upload_meeting_binding_or_space").ServeHTTP(w, r)
+	if strings.TrimSpace(in.Space) != "" {
+		// Track uploads are routed by the Manager before the extension; a
+		// direct space body is refused here as an invalid request.
+		writeAPIError(w, http.StatusBadRequest, "bad_recording_request", "space uploads belong to the recording track writer")
 		return
 	}
 	var endedAt time.Time
@@ -131,13 +139,23 @@ func (a *recordingAPI) handlePut(w http.ResponseWriter, r *http.Request) {
 		endedAt = *in.EndedAt
 	}
 	attendance, attendanceBad := uploadAttendance(in.Attendance)
+	attendingSession, attendingSessionBad := uploadAttendingSession(in.AttendingSession)
+	privateSet, private := uploadPrivate(in.Private)
+	roomUpload := uploadRoom(in.Room)
+	transcription := uploadTranscription(in.Transcription)
 	out, err := a.app.docs.PutRecording(r.Context(), docwriter.PutRecordingRequest{
-		ID:            docwriter.RecordID(r.PathValue("id")),
-		Duration:      in.Duration,
-		EndedAt:       endedAt,
-		Complete:      in.Complete,
-		Attendance:    attendance,
-		AttendanceBad: attendanceBad,
+		ID:                  docwriter.RecordID(r.PathValue("id")),
+		Duration:            in.Duration,
+		EndedAt:             endedAt,
+		Complete:            in.Complete,
+		Attendance:          attendance,
+		AttendanceBad:       attendanceBad,
+		AttendingSession:    attendingSession,
+		AttendingSessionBad: attendingSessionBad,
+		PrivateSet:          privateSet,
+		Private:             private,
+		Room:                roomUpload,
+		Transcription:       transcription,
 		Upload: recwire.Upload{
 			Revision: in.Revision, StartedAt: in.StartedAt, Device: in.Device,
 			Kind: recwire.UploadKind(in.Kind), Segments: in.Segments,
@@ -151,10 +169,54 @@ func (a *recordingAPI) handlePut(w http.ResponseWriter, r *http.Request) {
 		writeRecordingError(w, err)
 		return
 	}
+	if tl, ok := docwriter.ParseTimeline(in.Timeline); ok {
+		if writer, ok := a.app.docs.(audioTranscriptionWriter); ok && writer != nil {
+			_ = writer.MergeTranscriptionTimeline(r.Context(), r.PathValue("id"), &tl)
+		}
+	}
+	if out.MinutesDue || out.TitleDue || out.DayRecapDue {
+		if a.app.background != nil {
+			a.app.background.wakeUp()
+		}
+	}
+	if out.Complete {
+		a.app.kickFinal(r.Context(), r.PathValue("id"))
+	}
 	response := putRecordingResponse{
 		ID: r.PathValue("id"), Revision: out.MetaRevision, Status: string(out.Status),
 		Attendance: out.Attendance, AttendanceProblem: out.AttendanceProblem,
 		Stop: out.Stopped, Base: out.Base, Next: out.Next,
+		Transcription: out.Transcription, TranscriptionProblem: out.TranscriptionProblem,
+	}
+	if st, serr := a.app.recordingState(r.Context(), r.PathValue("id")); serr == nil && st != nil && st.Meta != nil {
+		if src := docwriter.NameSourceOf(st.Meta); src != "" {
+			response.Name = st.Meta.Name
+			response.NameSource = src
+		}
+		if out.Room {
+			room := &putRoomWire{State: "none"}
+			if st.Room != nil {
+				room.State = st.Room.State
+				if room.State == "" {
+					room.State = "none"
+				}
+				if room.State == "unavailable" {
+					room.Problem = st.Room.Problem
+				}
+				if room.State != "none" && room.State != "deleted" && st.Room.Started && st.Room.SessionID != "" {
+					room.MachineID, room.SessionID = st.Room.MachineID, st.Room.SessionID
+				}
+			}
+			response.Room = room
+		}
+	}
+	kind := strings.ToLower(strings.TrimSpace(string(in.Kind)))
+	if kind == "meeting" || response.TranscriptionProblem != "" {
+		if response.Transcription == "" {
+			response.Transcription = "device"
+		}
+	} else {
+		response.Transcription = ""
 	}
 	writeJSON(w, http.StatusOK, response)
 }
@@ -170,11 +232,72 @@ func uploadAttendance(raw json.RawMessage) (string, bool) {
 	return role, false
 }
 
+func uploadAttendingSession(raw json.RawMessage) (*docwriter.SessionRef, bool) {
+	if !givenJSON(raw) {
+		return nil, false
+	}
+	var keys map[string]json.RawMessage
+	if json.Unmarshal(raw, &keys) != nil || keys == nil {
+		return nil, true
+	}
+	ref := &docwriter.SessionRef{}
+	for key, dst := range map[string]*string{"machine_id": (*string)(&ref.MachineID), "session_id": (*string)(&ref.SessionID)} {
+		if v, ok := keys[key]; ok && givenJSON(v) {
+			if json.Unmarshal(v, dst) != nil {
+				return nil, true
+			}
+		}
+	}
+	return ref, false
+}
+
+func uploadPrivate(raw json.RawMessage) (bool, bool) {
+	if !givenJSON(raw) {
+		return false, false
+	}
+	var b bool
+	if json.Unmarshal(raw, &b) != nil {
+		return false, false
+	}
+	return true, b
+}
+
+func uploadRoom(raw json.RawMessage) *docwriter.RoomUpload {
+	if !givenJSON(raw) {
+		return nil
+	}
+	var keys map[string]json.RawMessage
+	if json.Unmarshal(raw, &keys) != nil || keys == nil {
+		return nil
+	}
+	ru := &docwriter.RoomUpload{}
+	if v, ok := keys["attendance"]; ok && givenJSON(v) {
+		if json.Unmarshal(v, &ru.Attendance) != nil {
+			ru.Bad = true
+		}
+	}
+	return ru
+}
+
+func uploadTranscription(raw json.RawMessage) string {
+	if !givenJSON(raw) {
+		return ""
+	}
+	var s string
+	if json.Unmarshal(raw, &s) != nil {
+		return ""
+	}
+	return s
+}
+
 type renameRequest struct {
 	Title *string `json:"title"`
 }
 
 func (a *recordingAPI) handleRename(w http.ResponseWriter, r *http.Request) {
+	if !requireFullCaller(w, r) {
+		return
+	}
 	var in renameRequest
 	if !decodeRecordingJSON(w, r, &in, 64<<10) {
 		return
@@ -211,6 +334,9 @@ type appendRecordingRequest struct {
 }
 
 func (a *recordingAPI) handleAppend(w http.ResponseWriter, r *http.Request) {
+	if !requireFullCaller(w, r) {
+		return
+	}
 	var in appendRecordingRequest
 	if !decodeRecordingJSON(w, r, &in, maxSegmentsBody) {
 		return
@@ -246,6 +372,11 @@ func (a *recordingAPI) handleAppend(w http.ResponseWriter, r *http.Request) {
 		writeRecordingError(w, err)
 		return
 	}
+	if out.DayRecapDue {
+		if a.app.background != nil {
+			a.app.background.wakeUp()
+		}
+	}
 	writeJSON(w, http.StatusOK, struct {
 		ID       string `json:"id"`
 		Revision int64  `json:"revision"`
@@ -254,34 +385,25 @@ func (a *recordingAPI) handleAppend(w http.ResponseWriter, r *http.Request) {
 	}{ID: r.PathValue("id"), Revision: out.MetaRevision, Next: out.Next, Status: string(out.Status)})
 }
 
-type attendanceRequest struct {
-	Attendance string `json:"attendance"`
-}
-
-func (a *recordingAPI) handleAttendance(w http.ResponseWriter, r *http.Request) {
-	var in attendanceRequest
-	if !decodeRecordingJSON(w, r, &in, 1<<10) {
-		return
-	}
-	attendance := strings.ToLower(strings.TrimSpace(in.Attendance))
-	if attendance != "participant" && attendance != "listener" {
-		writeAPIError(w, http.StatusBadRequest, "bad_attendance", "attendance must be participant or listener")
-		return
-	}
-	if err := a.app.docs.SetAttendance(r.Context(), r.PathValue("id"), attendance); err != nil {
-		writeRecordingError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, struct {
-		Attendance string `json:"attendance"`
-		CanSpeak   bool   `json:"can_speak"`
-	}{Attendance: attendance, CanSpeak: false})
-}
-
 func (a *recordingAPI) handlePhotoAdd(w http.ResponseWriter, r *http.Request) {
+	if !requireFullCaller(w, r) {
+		return
+	}
 	var in photoUploadRequest
 	if !decodeRecordingJSON(w, r, &in, 2<<20) {
 		return
+	}
+	id := r.PathValue("id")
+	var state *docwriter.RecordingState
+	if reader, ok := a.app.docs.(interface {
+		ReadRecordingState(context.Context, string) (*docwriter.RecordingState, error)
+	}); ok && reader != nil {
+		st, serr := reader.ReadRecordingState(r.Context(), id)
+		if serr != nil {
+			writeRecordingError(w, serr)
+			return
+		}
+		state = st
 	}
 	photo, err := parsePhotoUpload(in)
 	if err != nil {
@@ -293,10 +415,24 @@ func (a *recordingAPI) handlePhotoAdd(w http.ResponseWriter, r *http.Request) {
 		writeRecordingError(w, err)
 		return
 	}
-	out, err := a.app.docs.AddPhoto(r.Context(), r.PathValue("id"), photo, false)
+	queued := photoQueuedForRoom(state, time.Now())
+	out, err := a.app.docs.AddPhoto(r.Context(), id, photo, queued)
 	if err != nil {
 		writeRecordingError(w, err)
 		return
+	}
+	if out.Created {
+		revs := map[string]int64{}
+		if photos, _ := a.app.mediaRevs(r.Context(), id); photos > 0 {
+			revs["photos"] = photos
+		}
+		a.app.publishLiveEvent(id, []string{"photos"}, revs)
+		if a.app.background != nil {
+			a.app.background.wakeUp()
+		}
+		if queued {
+			a.app.goPhotoForward(id)
+		}
 	}
 	writeJSON(w, http.StatusOK, struct {
 		Photo recwire.Photo `json:"photo"`
@@ -304,19 +440,51 @@ func (a *recordingAPI) handlePhotoAdd(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *recordingAPI) handlePhotoDelete(w http.ResponseWriter, r *http.Request) {
+	if !requireFullCaller(w, r) {
+		return
+	}
 	n, err := strconv.Atoi(r.PathValue("n"))
 	if err != nil || n < 1 {
 		writeAPIError(w, http.StatusBadRequest, "bad_photo_number", "photo number must be a positive integer")
 		return
 	}
-	out, err := a.app.docs.DeletePhoto(r.Context(), r.PathValue("id"), n)
+	id := r.PathValue("id")
+	out, err := a.app.docs.DeletePhoto(r.Context(), id, n)
 	if err != nil {
 		writeRecordingError(w, err)
 		return
 	}
+	if out.Deleted {
+		revs := map[string]int64{}
+		if photos, _ := a.app.mediaRevs(r.Context(), id); photos > 0 {
+			revs["photos"] = photos
+		}
+		a.app.publishLiveEvent(id, []string{"photos"}, revs)
+		if a.app.background != nil {
+			a.app.background.wakeUp()
+		}
+		a.app.goPhotoForward(id)
+	}
 	writeJSON(w, http.StatusOK, struct {
 		Deleted bool `json:"deleted"`
 	}{Deleted: out.Deleted})
+}
+
+// photoQueuedForRoom mirrors legacy photoQueued: a room meeting whose role is
+// not off and whose room has not ended before the meeting's end queues the
+// photo for room forwarding.
+func photoQueuedForRoom(state *docwriter.RecordingState, now time.Time) bool {
+	if state == nil || state.Meta == nil || !state.RoomMeeting || state.AttendanceRole == "off" {
+		return false
+	}
+	if state.Room != nil && (state.Room.State == "ended" || state.Room.State == "deleted") {
+		return false
+	}
+	m := state.Meta
+	if m.Trimmed() || m.Complete || !m.EndedAt.IsZero() || m.Stopped() {
+		return false
+	}
+	return true
 }
 
 func decodeRecordingJSON(w http.ResponseWriter, r *http.Request, dst any, limit int64) bool {
@@ -796,6 +964,9 @@ func parseLiveBody(raw []byte) (int, []docwriter.LiveSegment, *recordingAPIError
 }
 
 func (a *recordingAPI) handleLiveAppend(w http.ResponseWriter, r *http.Request) {
+	if !requireFullCaller(w, r) {
+		return
+	}
 	store, ok := a.liveDocStore(w)
 	if !ok {
 		return
@@ -844,6 +1015,9 @@ func (a *recordingAPI) handleLiveAppend(w http.ResponseWriter, r *http.Request) 
 }
 
 func (a *recordingAPI) handleLiveGet(w http.ResponseWriter, r *http.Request) {
+	if !requireFullCaller(w, r) {
+		return
+	}
 	store, ok := a.liveDocStore(w)
 	if !ok {
 		return
@@ -859,6 +1033,11 @@ func (a *recordingAPI) handleLiveGet(w http.ResponseWriter, r *http.Request) {
 	if !fromOK {
 		writeAPIError(w, http.StatusBadRequest, "bad_from", "from must be a whole number from 0 through 2147483648")
 		return
+	}
+	if a.settleStaleAsks(r.Context(), id, &lc.Live) {
+		if l, lerr := a.app.setAsks(r.Context(), id, lc.Live.Asks); lerr == nil {
+			lc.Live = l
+		}
 	}
 	asks := make([]askView, 0, len(lc.Live.Asks))
 	for _, ask := range lc.Live.Asks {
@@ -941,6 +1120,9 @@ func writeMeetingRouteError(w http.ResponseWriter, err error) {
 // ---- PUT /{id}/private ----
 
 func (a *recordingAPI) handlePrivate(w http.ResponseWriter, r *http.Request) {
+	if !requireFullCaller(w, r) {
+		return
+	}
 	raw, ok := readRawBody(w, r, maxPrivateBody)
 	if !ok {
 		return
@@ -1043,6 +1225,9 @@ func (a *recordingAPI) publishSpeakersChanged(ctx context.Context, id string, re
 }
 
 func (a *recordingAPI) handleSpeakersEdit(w http.ResponseWriter, r *http.Request) {
+	if !requireFullCaller(w, r) {
+		return
+	}
 	raw, ok := readRawBody(w, r, maxSpeakersEdit)
 	if !ok {
 		return
@@ -1100,6 +1285,9 @@ func (a *recordingAPI) speakerImportEnabled(ctx context.Context, id string) bool
 }
 
 func (a *recordingAPI) handleSpeakerTurnsImport(w http.ResponseWriter, r *http.Request) {
+	if !requireFullCaller(w, r) {
+		return
+	}
 	id := r.PathValue("id")
 	if !a.speakerImportEnabled(r.Context(), id) {
 		http.NotFound(w, r)

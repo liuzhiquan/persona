@@ -96,19 +96,31 @@ func (s *Service) StopMeeting(ctx context.Context, id string, opts StopOptions) 
 	// A live recorder socket that is up and ready is told to end itself. The
 	// host owns the stopGrace timer and the later hubEnd; the extension only
 	// reports stopping when the frame was delivered.
-	if s.agents != nil && opts.Machine != "" && opts.Session != "" {
-		if s.rooms.bindings.BeginEnding(id, at) {
-			return stopOutcome{State: StopStopping}, nil
+	if s.agents != nil {
+		if p, ok := s.agents.(interface{ SendStopFrameForRecording(string) bool }); ok {
+			if s.rooms.bindings.BeginEnding(id, at) {
+				return stopOutcome{State: StopStopping}, nil
+			}
+			if p.SendStopFrameForRecording(id) {
+				s.markRoomEnding(id, opts.Machine, opts.Session, at)
+				s.emit(ctx, meetingEvent{Type: EventMeetingLive, RecordingID: id, Changed: []string{PartRoom}})
+				return stopOutcome{State: StopStopping, Changed: true}, nil
+			}
+			s.rooms.bindings.ClearEnding(id)
+		} else if opts.Machine != "" && opts.Session != "" {
+			if s.rooms.bindings.BeginEnding(id, at) {
+				return stopOutcome{State: StopStopping}, nil
+			}
+			if s.agents.SendStopFrame(opts.Machine, opts.Session) {
+				// Preserve the real room coordinates for hubEnd cleanup.
+				s.markRoomEnding(id, opts.Machine, opts.Session, at)
+				s.emit(ctx, meetingEvent{Type: EventMeetingLive, RecordingID: id, Changed: []string{PartRoom}})
+				return stopOutcome{State: StopStopping, Changed: true}, nil
+			}
+			// The frame was not delivered: hubEnd now, so the marker must not make
+			// this or a later stop look like a grace-period stop.
+			s.rooms.bindings.ClearEnding(id)
 		}
-		if s.agents.SendStopFrame(opts.Machine, opts.Session) {
-			// Preserve the real room coordinates for hubEnd cleanup.
-			s.markRoomEnding(id, opts.Machine, opts.Session, at)
-			s.emit(ctx, meetingEvent{Type: EventMeetingLive, RecordingID: id, Changed: []string{PartRoom}})
-			return stopOutcome{State: StopStopping, Changed: true}, nil
-		}
-		// The frame was not delivered: hubEnd now, so the marker must not make
-		// this or a later stop look like a grace-period stop.
-		s.rooms.bindings.ClearEnding(id)
 	}
 
 	if opts.At == nil {
@@ -182,7 +194,7 @@ func (s *Service) EndMeeting(ctx context.Context, id string, opts StopOptions) (
 		side.cleaned = true
 	}
 	if changed && !side.event {
-		s.guard.MarkStopped()
+		s.guardFor(id).MarkStopped()
 		s.emit(ctx, meetingEvent{Type: EventMeetingLive, RecordingID: id, Changed: []string{PartRoom}})
 		side.event = true
 	}

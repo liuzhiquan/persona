@@ -36,7 +36,6 @@ const (
 func (a *recordingAPI) registerAudioRoutes() {
 	const root = recordingAPIPrefix
 	a.mux.HandleFunc("PUT "+root+"/{id}/audio", a.handleAudioPut)
-	a.mux.HandleFunc("PUT "+root+"/day-audio-upload", capabilityUnavailable("day_audio_upload_setting"))
 	a.mux.HandleFunc("POST "+root+"/{id}/audio/complete", a.handleDayAudioComplete)
 	a.mux.HandleFunc("GET "+root+"/{id}/audio", a.handleAudioSocket)
 }

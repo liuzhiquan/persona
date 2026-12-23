@@ -101,8 +101,8 @@ func TestManifestIsValidSkeleton(t *testing.T) {
 			t.Errorf("contributes points = %v, want %s", mapsKeys(rawPoints), point)
 		}
 	}
-	if len(m.Permissions.Hub) != 1 || m.Permissions.Hub[0] != "kb.read" {
-		t.Errorf("permissions.hub = %v, want [kb.read] (existing frozen scope)", m.Permissions.Hub)
+	if len(m.Permissions.Hub) != 2 || m.Permissions.Hub[0] != "kb.read" || m.Permissions.Hub[1] != "models" {
+		t.Errorf("permissions.hub = %v, want [kb.read models] (exact scopes)", m.Permissions.Hub)
 	}
 }
 

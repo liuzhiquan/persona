@@ -38,6 +38,7 @@ var errHostCapability = errors.New("recording host capability is unavailable")
 // not publish its handler until this value is complete.
 type runtimeApp struct {
 	kb             *kbport.Client
+	store          kbport.Store
 	sessions       *sessionport.Client
 	audio          *audioport.Client
 	transcribe     *transcribeport.Client
@@ -46,6 +47,7 @@ type runtimeApp struct {
 	rooms          *meetingroom.Service
 	capture        *capturelive.Service
 	background     *backgroundRunner
+	final          *finalCoordinator
 	hub            *ext.Hub
 	apiBroadcast   func(context.Context, string, any) error
 	finalKick      func(context.Context, string)
@@ -55,6 +57,23 @@ type runtimeApp struct {
 	phoneLockMu    sync.Mutex
 	phoneLocks     map[string]*phoneIDLock
 	api            http.Handler
+
+	gate admissionGate
+
+	// Ask bookkeeping: in-flight answer channels by recording/ask.
+	askMu      sync.Mutex
+	askRunning map[askRunKey]chan struct{}
+
+	// Tunables (zero uses the production defaults; tests may shorten them).
+	ownerName    string
+	zone         *time.Location
+	stopGrace    time.Duration
+	askHold      time.Duration
+	askTimeout   time.Duration
+	askLiveWait  time.Duration
+	askLivePoll  time.Duration
+	guardKeep    time.Duration
+	guardAutoEnd time.Duration
 }
 
 // phoneIDLock is a reference-counted per-recording mutex serializing phone
@@ -116,10 +135,28 @@ func newRuntimeApp(hub *ext.Hub, token string) (*runtimeApp, error) {
 
 	store := &recordingKBStore{Client: kb}
 	docs := docwriter.New(store)
-	summaries := summarywriter.New(store, &hostModel{hub: hub})
-	agent := unavailableAgent{}
-	settings := unavailableSettings{}
-	finder := unavailableFollowupFinder{}
+	app := &runtimeApp{
+		kb: kb, store: store, sessions: sessions, audio: audio, transcribe: transcribe,
+		docs: docs, hub: hub, zone: time.UTC,
+		apiBroadcast: func(ctx context.Context, event string, payload any) error {
+			return hub.APIBroadcast(ctx, event, payload)
+		},
+		policySnapshot: sessions.PolicySnapshot,
+	}
+	notifier := summaryNotifier{app: app}
+	summaries := summarywriter.New(store, &hostModel{sessions: sessions},
+		summarywriter.WithNotifier(summarywriter.Notifier{
+			OnMinutesWritten:  notifier.OnMinutesWritten,
+			OnMinutesFailed:   notifier.OnMinutesFailed,
+			OnDayRecapWritten: notifier.OnDayRecapWritten,
+		}),
+		summarywriter.WithZone(time.UTC),
+		summarywriter.WithPushChannels("app", "feishu", "channels"),
+	)
+	app.summaries = summaries
+	agent := &sessionAgentPort{app: app}
+	settings := &sessionSettings{app: app}
+	finder := &sessionFollowupFinder{app: app}
 	rooms := meetingroom.New(
 		meetingroom.WithSessions(sessions),
 		meetingroom.WithDocs(docs),
@@ -128,23 +165,17 @@ func newRuntimeApp(hub *ext.Hub, token string) (*runtimeApp, error) {
 		meetingroom.WithAgents(agent),
 		meetingroom.WithSettings(settings),
 		meetingroom.WithFollowupFinder(finder),
+		meetingroom.WithNotifier(&sessionMeetingNotifier{app: app}),
 		meetingroom.WithEventSink(publishMeetingEvent(hub)),
 	)
-
-	app := &runtimeApp{
-		kb: kb, sessions: sessions, audio: audio, transcribe: transcribe,
-		docs: docs, summaries: summaries, rooms: rooms, hub: hub,
-		apiBroadcast: func(ctx context.Context, event string, payload any) error {
-			return hub.APIBroadcast(ctx, event, payload)
-		},
-		policySnapshot: sessions.PolicySnapshot,
-	}
+	app.rooms = rooms
 	capture, err := capturelive.New(
 		capturelive.WithToken(token),
 		capturelive.WithAudioClient(audio),
 		capturelive.WithTranscriptionClient(transcribe),
 		capturelive.WithDocWriter(docs),
 		capturelive.WithOwnerAskedHandler(docs.MarkCaptureOwnerAsked),
+		capturelive.WithCaptionAskHandler(app.captionAsk),
 		capturelive.WithLiveEventSink(publishFeedEvent(hub)),
 		capturelive.WithHubSegments(func(ctx context.Context, id string) ([]livealgo.TranscriptSegment, error) {
 			h, err := docs.ReadHubTranscript(ctx, id)
@@ -167,20 +198,51 @@ func newRuntimeApp(hub *ext.Hub, token string) (*runtimeApp, error) {
 	app.capture = capture
 	ticker := time.NewTicker(backgroundPoll)
 	app.background = newBackgroundRunner(summaries, ticker.C)
+	finalTicker := time.NewTicker(finalEveryDefault)
+	app.final = newFinalCoordinator(app, finalTicker.C)
+	app.finalKick = func(context.Context, string) { app.final.kick() }
 	app.api = newRecordingAPI(app)
 	return app, nil
 }
 
 func (a *runtimeApp) drainStatus() wire.DrainResult {
-	captureStatus := a.capture.Status()
-	paused, active := a.background.status()
-	quiescent := captureStatus.Quiescing && paused
-	drained := quiescent && captureStatus.Active == 0 && active == 0
+	captureQuiescing, captureActive := true, 0
+	if a.capture != nil {
+		st := a.capture.Status()
+		captureQuiescing, captureActive = st.Quiescing, st.Active
+	}
+	bgPaused, bgActive := true, 0
+	if a.background != nil {
+		bgPaused, bgActive = a.background.status()
+	}
+	finPaused, finActive := a.final.status()
+	gateQuiescing, gateActive := a.gate.status()
+	captureStatus := struct {
+		Quiescing bool
+		Active    int
+	}{captureQuiescing, captureActive}
+	totalActive := captureStatus.Active + bgActive + finActive + gateActive
+	quiescent := captureStatus.Quiescing && bgPaused && finPaused && gateQuiescing
+	drained := quiescent && totalActive == 0
 	return wire.DrainResult{
 		Drained:       drained,
 		SafeToCutover: drained,
-		Committing:    active > 0,
+		Committing:    totalActive > 0,
 	}
+}
+
+// resumeAdmission reopens every admission gate after a canceled or timed-out
+// drain and coalesces a rescan so retained work is picked up on the same
+// instance.
+func (a *runtimeApp) resumeAdmission() {
+	if a.capture != nil {
+		a.capture.Resume()
+	}
+	if a.background != nil {
+		a.background.resume()
+	}
+	a.final.resume()
+	a.gate.resume()
 }
 
 // recordingKBStore adds the controlled live-log projection to the eight Store
@@ -225,70 +287,6 @@ func liveTextBytes(segments []docwriter.Segment) int {
 		total += len(segment.Text)
 	}
 	return total
-}
-
-// hostModel uses the host's model RPC. The purpose is carried as the call
-// label; the current public RPC selects the extension's own model purpose, so
-// the five legacy literals remain explicit at this boundary but do not assert
-// separate host-side model configuration.
-type hostModel struct {
-	hub *ext.Hub
-}
-
-var _ summarywriter.ModelCompleter = (*hostModel)(nil)
-
-func (m *hostModel) CompleteJSON(ctx context.Context, purpose, system, user string, maxTokens int) ([]byte, error) {
-	switch purpose {
-	case purposeMeetingMinutes, purposeKBCompress, purposeMeetingTitle, purposeMeetingAnswer, purposeMeetingRoom:
-	default:
-		return nil, errors.New("unknown recording model purpose")
-	}
-	result, err := m.hub.ModelComplete(ctx, wire.ModelCompleteParams{
-		System:    system,
-		Messages:  []wire.ModelMessage{{Role: wire.ModelRoleUser, Content: user}},
-		MaxTokens: maxTokens,
-		Label:     purpose,
-	})
-	if err != nil {
-		return nil, err
-	}
-	if len(result.JSON) > 0 {
-		return result.JSON, nil
-	}
-	return []byte(result.Text), nil
-}
-
-// unavailableAgent fails before a conversation or turn is created. SendTurn's
-// error is classified as known-undelivered so a provisional Just-me mark is
-// rolled back.
-type unavailableAgent struct{}
-
-func (unavailableAgent) StartAgent(context.Context, meetingroom.StartRequest) (meetingroom.StartResult, error) {
-	return meetingroom.StartResult{}, meetingroom.NewDeliveryError("unavailable", true, errHostCapability)
-}
-
-func (unavailableAgent) SendTurn(context.Context, meetingroom.SendRequest) error {
-	return meetingroom.NewDeliveryError("unavailable", true, errHostCapability)
-}
-
-func (unavailableAgent) UserSpoke(string, string) {}
-
-func (unavailableAgent) SendStopFrame(string, string) bool { return false }
-
-type unavailableSettings struct{}
-
-func (unavailableSettings) MainChat(context.Context) (meetingroom.MainChat, error) {
-	return meetingroom.MainChat{}, errHostCapability
-}
-
-func (unavailableSettings) GuardPolicy(context.Context) meetingroom.GuardPolicy {
-	return meetingroom.GuardPolicy{}
-}
-
-type unavailableFollowupFinder struct{}
-
-func (unavailableFollowupFinder) FindFollowup(context.Context, string, string, string) (meetingroom.FollowupLocation, bool, error) {
-	return meetingroom.FollowupLocation{}, false, errHostCapability
 }
 
 type liveAPIEvent struct {

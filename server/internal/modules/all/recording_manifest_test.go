@@ -67,7 +67,7 @@ func loadRecordingManifestContract(t *testing.T) recordingManifestContract {
 
 func TestRecordingManifestExactMigratableRoutes(t *testing.T) {
 	manifest := loadRecordingManifestContract(t)
-	if got, want := manifest.Permissions.Hub, []string{"kb.read"}; !slices.Equal(got, want) {
+	if got, want := manifest.Permissions.Hub, []string{"kb.read", "models"}; !slices.Equal(got, want) {
 		t.Fatalf("hub permissions = %v, want %v", got, want)
 	}
 	if manifest.Contributes.Tools != nil {

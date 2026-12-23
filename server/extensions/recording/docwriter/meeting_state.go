@@ -180,6 +180,9 @@ func (s *Service) WriteMeetingFollowup(ctx context.Context, id string, f *Meetin
 		} else {
 			top["followup"] = encoded
 		}
+		if err := bumpMeetingRevs(top, partFollowup); err != nil {
+			return kbdoc.Commit{}, err
+		}
 		next, err := json.Marshal(top)
 		if err != nil {
 			return kbdoc.Commit{}, err
@@ -197,14 +200,43 @@ func (s *Service) WriteMeetingFollowup(ctx context.Context, id string, f *Meetin
 	return s.commitMeetingPatch(ctx, out, build)
 }
 
-// SetMeetingAttendance persists room.attendance in meeting.json.
+// SetAttendance persists room.attendance in meeting.json and bumps the room
+// revision, mirroring the legacy room attendance write.
 func (s *Service) SetAttendance(ctx context.Context, id, attendance string) error {
+	did, err := domainID(id)
+	if err != nil {
+		return err
+	}
 	attendance = strings.ToLower(strings.TrimSpace(attendance))
 	if attendance != "participant" && attendance != "listener" {
 		return validationError(nil, "attendance must be participant or listener")
 	}
-	_, err := s.patchMeetingObject(ctx, id, "room", func(obj map[string]json.RawMessage) (bool, error) {
-		return setJSONString(obj, "attendance", attendance), nil
+	_, _, err = s.commitMeeting(ctx, did, "", func(rec *rawMeeting) (kbdoc.Commit, bool, error) {
+		if !rec.hasMeta {
+			return kbdoc.Commit{}, false, ErrNotFound
+		}
+		rawRoom, ok := rec.meeting["room"]
+		obj := map[string]json.RawMessage{}
+		if ok && len(rawRoom) > 0 && string(rawRoom) != "null" {
+			if err := json.Unmarshal(rawRoom, &obj); err != nil {
+				return kbdoc.Commit{}, false, validationError(nil, "meeting room block is not valid JSON: %v", err)
+			}
+		}
+		if obj == nil {
+			obj = map[string]json.RawMessage{}
+		}
+		if !setJSONString(obj, "attendance", attendance) {
+			return kbdoc.Commit{}, false, nil
+		}
+		encoded, err := json.Marshal(obj)
+		if err != nil {
+			return kbdoc.Commit{}, false, err
+		}
+		rec.meeting["room"] = encoded
+		if err := bumpMeetingRevs(rec.meeting, partRoom); err != nil {
+			return kbdoc.Commit{}, false, err
+		}
+		return rec.meetingCommit(did), true, nil
 	})
 	return err
 }

@@ -316,6 +316,7 @@ func (s *Service) SendFollowup(ctx context.Context, in followupInput) (followupR
 		s.agents.UserSpoke(rec.Machine, rec.Session)
 		if err := s.agents.SendTurn(ctx, sendRequest{
 			Machine: rec.Machine, Session: rec.Session, Text: in.Text, Images: in.Images, ClientMsgID: msgID,
+			Mode: "followup", DomainRef: in.MeetingID,
 		}); err != nil {
 			return followupResult{}, err
 		}
@@ -345,6 +346,8 @@ func (s *Service) SendFollowup(ctx context.Context, in followupInput) (followupR
 		NewSessionID: want,
 		ClientMsgID:  msgID,
 		Machine:      machine,
+		Mode:         "followup",
+		DomainRef:    in.MeetingID,
 	})
 	if err != nil {
 		return followupResult{}, err

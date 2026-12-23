@@ -13,6 +13,9 @@ import (
 // PutRecordingRequest is one create/update/sync upload of a recording document.
 type PutRecordingRequest = wire.PutRecordingRequest
 
+// RoomUpload is the upload's room attendance request.
+type RoomUpload = wire.RoomUpload
+
 // RecordingStatus is the coarse result of an upload.
 type RecordingStatus = wire.RecordingStatus
 

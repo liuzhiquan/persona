@@ -177,3 +177,45 @@ func ReminderKey(id, reason string) string {
 func ReminderNotificationID(reason, id string, unixNano int64) string {
 	return "ntf_meeting_" + reason + "_" + id + "_" + itoa(int(unixNano))
 }
+
+// guardFor returns the per-recording guard state used by the shared service.
+func (s *Service) guardFor(id string) *meetingGuard {
+	s.guardMu.Lock()
+	defer s.guardMu.Unlock()
+	g := s.guards[id]
+	if g == nil {
+		g = newMeetingGuard()
+		s.guards[id] = g
+	}
+	return g
+}
+
+// KeepGuard applies Keep Recording for reason to recording id's guard,
+// reporting false when that recording is not running (ended/stopped).
+func (s *Service) KeepGuard(id, reason string, now time.Time, keep time.Duration, edgeSeconds float64) bool {
+	s.guardMu.Lock()
+	g := s.guards[id]
+	if g == nil {
+		g = newMeetingGuard()
+		s.guards[id] = g
+	}
+	s.guardMu.Unlock()
+	return g.Keep(reason, now, keep, edgeSeconds)
+}
+
+// GuardCheck evaluates recording id's guard at now.
+func (s *Service) GuardCheck(id string, in GuardInput, policy GuardPolicy, now time.Time) GuardResult {
+	return s.guardFor(id).Check(in, policy, now)
+}
+
+// MarkGuardStopped ends recording id's guard reminders.
+func (s *Service) MarkGuardStopped(id string) {
+	s.guardFor(id).MarkStopped()
+}
+
+// DropGuard forgets recording id's guard state (its recording was deleted).
+func (s *Service) DropGuard(id string) {
+	s.guardMu.Lock()
+	delete(s.guards, id)
+	s.guardMu.Unlock()
+}

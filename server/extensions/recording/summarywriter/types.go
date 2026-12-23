@@ -166,6 +166,13 @@ type minutesDoc struct {
 	End                time.Time         `json:"end,omitzero"`
 }
 
+// MinutesDoc, MinutesAction and RecapDoc/RecapAction expose the persisted
+// document shapes to the host wiring without adding exported-field records.
+type MinutesDoc = minutesDoc
+type MinutesAction = minuteAction
+type RecapDoc = recapDoc
+type RecapAction = recapAction
+
 // --- recap.json wire shapes (mirror recordingwire.DayRecap) ------------------
 
 // recapSpan is a seconds range.

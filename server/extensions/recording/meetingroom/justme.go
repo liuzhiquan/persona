@@ -61,6 +61,11 @@ func (s *Service) JustMeSend(ctx context.Context, in justMeInput) (justMeResult,
 		Text:        in.Text,
 	})
 
+	if hp, ok := s.agents.(JustMeHost); ok {
+		if res, handled, err := hp.SendJustMeBound(ctx, in, text, msgID); handled {
+			return res, err
+		}
+	}
 	machine, session, hasMain, err := s.mainChat(ctx)
 	if err != nil {
 		return justMeResult{}, err
@@ -69,7 +74,7 @@ func (s *Service) JustMeSend(ctx context.Context, in justMeInput) (justMeResult,
 	if !hasMain || machine == "" {
 		return s.justMeStart(ctx, in, text, msgID, machine)
 	}
-	return s.justMeExisting(ctx, machine, session, text, in.Images, msgID)
+	return s.justMeExisting(ctx, machine, session, text, in.Images, msgID, in.MeetingID)
 }
 
 const justMeMsgPrefix = "just-me-"
@@ -161,6 +166,8 @@ func (s *Service) justMeStart(ctx context.Context, in justMeInput, text, msgID, 
 		NewSessionID: want,
 		ClientMsgID:  msgID,
 		Machine:      cfgMachine,
+		Mode:         "main",
+		DomainRef:    in.MeetingID,
 	})
 	if err != nil {
 		if provisional != nil {
@@ -204,7 +211,7 @@ func (s *Service) justMeStart(ctx context.Context, in justMeInput, text, msgID, 
 
 // justMeExisting sends into the configured main chat: mark, tell the book the
 // owner spoke, then send. Only a known undelivered failure rolls back.
-func (s *Service) justMeExisting(ctx context.Context, machine, session, text string, images []imageInput, msgID string) (justMeResult, error) {
+func (s *Service) justMeExisting(ctx context.Context, machine, session, text string, images []imageInput, msgID, meetingID string) (justMeResult, error) {
 	handle, err := s.markLease(ctx, machine, session)
 	if err != nil {
 		return justMeResult{}, err
@@ -216,6 +223,8 @@ func (s *Service) justMeExisting(ctx context.Context, machine, session, text str
 		Text:        text,
 		Images:      images,
 		ClientMsgID: msgID,
+		Mode:        "main",
+		DomainRef:   meetingID,
 	})
 	if err != nil {
 		if sendNotDelivered(err, s.classifyDelivery) {

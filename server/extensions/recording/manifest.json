@@ -19,7 +19,7 @@
   },
   "activation_events": ["on_startup"],
   "permissions": {
-    "hub": ["kb.read"]
+    "hub": ["kb.read", "models"]
   },
   "contributes": {
     "api": [

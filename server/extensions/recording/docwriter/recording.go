@@ -2,6 +2,7 @@ package docwriter
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -32,10 +33,9 @@ func (s *Service) PutRecording(ctx context.Context, req PutRecordingRequest) (*W
 	}
 	endedAt := normalizeEnded(req.EndedAt)
 	now := s.clock().UTC()
-	attendance, attendanceProblem := normalizeUploadAttendance(req.Attendance, req.AttendanceBad, u.Kind)
 	out := &WriteOutcome{
 		DomainID: did, Status: StatusStored,
-		Attendance: "off", AttendanceProblem: attendanceProblem,
+		Attendance: "off", Transcription: TranscriptionDevice,
 	}
 	var receipt kbdoc.CommitReceipt
 	var replayed bool
@@ -79,9 +79,39 @@ func (s *Service) PutRecording(ctx context.Context, req PutRecordingRequest) (*W
 			return kbdoc.Commit{}, DayFullError{Next: cur.Next}
 		}
 
+		var meet *rawMeeting
+		if exists {
+			meet, err = s.readRecord(ctx, did)
+			if err != nil {
+				if errors.Is(err, ErrNotFound) {
+					meet = &rawMeeting{meta: cur, meeting: map[string]json.RawMessage{}}
+				} else {
+					return kbdoc.Commit{}, err
+				}
+			}
+			if meet.meta == nil {
+				meet.meta = cur
+			}
+		} else {
+			meet = &rawMeeting{meta: cur, meeting: map[string]json.RawMessage{}}
+		}
+		existingRoom, _ := meet.room()
+		roomPresent := existingRoom != nil || req.Room != nil
+		attendance, attendanceProblem, session := normalizeUploadAttendanceFull(u, &req, roomPresent)
 		req.Attendance = attendance
+		req.AttendingSession = session
 		m := buildUploadMeta(cur, exists, did, u, req, endedAt, now)
+		m.AttendingSession = session
 		segs := uploadSegments(u.Segments)
+
+		meetingChanged, meetingParts, room, roomProblem, transMode, transProblem :=
+			applyUploadMeeting(meet, &req, u, now)
+		if roomPresent {
+			m.Attendance = ""
+			m.AttendingSession = nil
+			attendanceProblem = roomProblem
+		}
+		_ = meetingParts
 
 		// The hub stopped this record: whatever the recorder sends now is its
 		// last state and stays complete (stoppedUpload).
@@ -111,20 +141,43 @@ func (s *Service) PutRecording(ctx context.Context, req PutRecordingRequest) (*W
 		out.Next = m.Next
 		out.MetaRevision = m.Revision
 		out.Attendance = attendanceRole(m)
+		if roomPresent {
+			if rm, _ := meet.room(); rm != nil && rm.Attendance != "" {
+				out.Attendance = rm.Attendance
+			} else {
+				out.Attendance = "off"
+			}
+		}
+		out.AttendanceProblem = attendanceProblem
 		out.Stopped = m.Stopped()
 		out.Complete = m.Complete
+		out.Transcription = transMode
+		out.TranscriptionProblem = transProblem
+		out.Room = room
+		out.RoomProblem = roomProblem
 		out.TitleDue = titleDue(m)
 		out.MinutesDue = m.Complete && m.Kind != KindDay && m.Chars > 0 && m.MinutesState == ""
 		out.DayRecapDue = m.Kind == KindDay && m.Complete
 
+		docs := []kbdoc.DocPart{
+			{Kind: kbdoc.DocMeta, Content: metaRaw},
+			{Kind: kbdoc.DocSegments, Content: segRaw},
+			{Kind: kbdoc.DocTranscript, Content: []byte(transcript)},
+		}
+		if meetingChanged {
+			if err := bumpMeetingRevs(meet.meeting, meetingParts...); err != nil {
+				return kbdoc.Commit{}, err
+			}
+			if raw, err := meet.encodeMeeting(); err == nil {
+				docs = append(docs, kbdoc.DocPart{
+					Kind: kbdoc.DocMeeting, Content: raw, Revision: meet.meetRev,
+				})
+			}
+		}
 		return kbdoc.Commit{
 			DomainID:     did,
 			BaseRevision: baseRev,
-			Docs: []kbdoc.DocPart{
-				{Kind: kbdoc.DocMeta, Content: metaRaw},
-				{Kind: kbdoc.DocSegments, Content: segRaw},
-				{Kind: kbdoc.DocTranscript, Content: []byte(transcript)},
-			},
+			Docs:         docs,
 		}, nil
 	}
 
