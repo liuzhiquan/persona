@@ -383,6 +383,8 @@ nonisolated final class PortForward: @unchecked Sendable {
 
     private func listen(_ host: NWEndpoint.Host, _ port: Int) async throws -> NWListener {
         let params = NWParameters.tcp
+        // SO_REUSEADDR lets 127.0.0.1:<p> and [::1]:<p> share one port on Darwin while still rejecting same-family duplicates.
+        params.allowLocalEndpointReuse = true
         params.requiredLocalEndpoint = .hostPort(host: host, port: NWEndpoint.Port(rawValue: UInt16(port)) ?? .any)
         let l = try NWListener(using: params)
         l.newConnectionHandler = { @Sendable [weak self] conn in self?.accept(conn) }

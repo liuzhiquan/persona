@@ -179,6 +179,26 @@ struct PortForwarderTests {
         #expect(chosen != blockedPort, "PortForward silently ignored ::1 conflict on port \(blockedPort) instead of choosing a port free on both 127.0.0.1 and ::1")
     }
 
+    @Test func dualStackListenerBindsAndForwardsBothIPv4AndIPv6Loopback() async throws {
+        let hub = try await LocalMockHubWS(mode: .echo)
+        defer { hub.stop() }
+        let forwarder = PortForwarder()
+        defer { forwarder.closeAll() }
+        let key = PortForwarder.Key(group: "g1", machine: "example-node", port: 41891)
+        let localPort = try await forwarder.localPort(key) { ServerConfig(url: hub.baseURL, token: "fixture-token") }
+        let port = try #require(NWEndpoint.Port(rawValue: UInt16(localPort)))
+
+        let v4Conn = NWConnection(host: "127.0.0.1", port: port, using: .tcp)
+        defer { v4Conn.cancel() }
+        let v4OK = await Self.pingEcho(v4Conn, payload: Data("v4-ok".utf8), timeout: .seconds(4))
+        #expect(v4OK, "dual-stack forwarder did not accept IPv4 loopback connection on port \(localPort)")
+
+        let v6Conn = NWConnection(host: "::1", port: port, using: .tcp)
+        defer { v6Conn.cancel() }
+        let v6OK = await Self.pingEcho(v6Conn, payload: Data("v6-ok".utf8), timeout: .seconds(4))
+        #expect(v6OK, "dual-stack forwarder did not accept IPv6 loopback connection on port \(localPort)")
+    }
+
     @Test func clientHalfCloseDoesNotTruncateRemoteResponse() async throws {
         let expected = Data("HTTP/1.1 200 OK\r\nContent-Length: 16\r\nConnection: close\r\n\r\nhalf-close-alive".utf8)
         let hub = try await LocalMockHubWS(mode: .delayedReply(delayMs: 250, body: expected))
