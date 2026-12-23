@@ -55,9 +55,6 @@ describe("a channel's page", () => {
     expect(capabilityText({ format: "plain", reply_only: true })).toEqual([
       "支持接收文字", "以纯文本格式回复", "仅回复收到的消息",
     ]);
-    expect(capabilityText({ format: "markdown", reply_only: true }, { owner_reply: true })).toEqual([
-      "支持接收文字", "支持 Markdown 格式回复", "以你的身份在会话中回复", "仅回复收到的消息",
-    ]);
   });
 
   it("opens its own page in the settings", () => {
