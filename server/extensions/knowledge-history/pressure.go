@@ -128,6 +128,7 @@ func parseLoadAvg1(raw []byte) (float64, bool) {
 type pressurePolicy struct {
 	escalateSamples  int           // consecutive elevated samples required for gradual escalation
 	recoverSamples   int           // consecutive cool samples required for de-escalation
+	minSampleGap     time.Duration // minimum time gap between samples counted toward a debounce streak
 	minHoldL1        time.Duration // minimum dwell time in L1 before cooling to L0
 	minHoldL2        time.Duration // minimum dwell time in L2 before cooling down
 	l2Window         time.Duration // bounded yield window per L2 wait episode
@@ -142,6 +143,7 @@ func defaultPressurePolicy() pressurePolicy {
 	return pressurePolicy{
 		escalateSamples:  2,
 		recoverSamples:   2,
+		minSampleGap:     time.Second,
 		minHoldL1:        10 * time.Second,
 		minHoldL2:        5 * time.Second,
 		l2Window:         30 * time.Second,
@@ -154,12 +156,13 @@ func defaultPressurePolicy() pressurePolicy {
 }
 
 type pressureController struct {
-	policy     pressurePolicy
-	level      int
-	metric     string
-	upStreak   int
-	downStreak int
-	holdUntil  time.Time
+	policy       pressurePolicy
+	level        int
+	metric       string
+	upStreak     int
+	downStreak   int
+	lastStreakAt time.Time
+	holdUntil    time.Time
 }
 
 func newPressureController(p pressurePolicy) *pressureController {
@@ -168,6 +171,9 @@ func newPressureController(p pressurePolicy) *pressureController {
 	}
 	if p.recoverSamples <= 0 {
 		p.recoverSamples = 2
+	}
+	if p.minSampleGap <= 0 {
+		p.minSampleGap = time.Second
 	}
 	if p.l2Window <= 0 {
 		p.l2Window = 30 * time.Second
@@ -189,29 +195,24 @@ func (c *pressureController) holdFor(level int) time.Duration {
 	}
 }
 
-// classifyPressure maps a pressureSnapshot to a raw int using a
+// classifyPressure maps a pressureSnapshot to a raw pressure tier using a
 // hysteresis hold band relative to current so metrics hovering near a boundary
-// do not oscillate. Hard active contention (foreground DB waiters, saturation,
-// lock contention, concurrent foreground burst) sets immediate=true.
+// do not oscillate. Only live foreground DB pool waiters set immediate=true.
+// Overlapping foreground requests without DB/IO/CPU contention cap at L1, and
+// process-wide non-foreground pool saturation or routine 55P03 lock refusals
+// never trigger L2 on their own.
 func classifyPressure(s pressureSnapshot, current int) (int, bool, string) {
-	// Immediate hard foreground contention signals: yield without debounce delay.
-	switch {
-	case s.DBForegroundWaiting > 0:
+	// Immediate hard foreground DB contention: active callers waiting for a foreground DB slot.
+	if s.DBForegroundWaiting > 0 {
 		return pressureL2, true, "db_fg_wait"
-	case s.DBPoolSaturatedDelta > 0:
-		return pressureL2, true, "db_pool_saturated"
-	case s.DBLockContentionDelta > 0:
-		return pressureL2, true, "db_lock_contention"
-	case s.ForegroundActive >= 2:
-		return pressureL2, true, "fg_active"
 	}
 
-	// Gradual L2 signals (entry thresholds).
+	// Gradual debounced L2 signals (entry thresholds): sustained foreground DB exhaustion or host IO/CPU/load stall.
 	switch {
 	case s.DBForegroundUtilization >= 85:
 		return pressureL2, false, "db_fg_util"
-	case s.ForegroundActive >= 1 && (s.DBForegroundUtilization >= 50 || s.IOSomeAvg10 >= 10 || s.LoadPerCPU >= 0.7):
-		return pressureL2, false, "fg_busy_load"
+	case s.DBForegroundUtilization >= 75 && s.DBPoolSaturatedDelta > 0:
+		return pressureL2, false, "db_pool_saturated"
 	case s.IOFullAvg10 >= 15 || s.IOSomeAvg10 >= 40:
 		return pressureL2, false, "io_psi"
 	case s.CPUSomeAvg10 >= 50:
@@ -234,10 +235,16 @@ func classifyPressure(s pressureSnapshot, current int) (int, bool, string) {
 		}
 	}
 
-	// Gradual L1 signals (entry thresholds).
+	// Gradual debounced L1 signals (entry thresholds). Foreground request activity without
+	// real DB/IO/CPU pressure is strictly capped at L1. Process-wide saturation or routine
+	// 55P03 lock refusals only contribute to L1 when foreground DB utilization is already elevated.
 	switch {
 	case s.DBForegroundUtilization >= 60:
 		return pressureL1, false, "db_fg_util"
+	case s.DBPoolSaturatedDelta > 0 && s.DBForegroundUtilization >= 45:
+		return pressureL1, false, "db_pool_saturated"
+	case s.DBLockContentionDelta > 0 && s.DBForegroundUtilization >= 60:
+		return pressureL1, false, "db_lock_contention"
 	case s.ForegroundActive >= 1:
 		return pressureL1, false, "fg_active"
 	case s.IOFullAvg10 >= 5 || s.IOSomeAvg10 >= 15:
@@ -265,8 +272,9 @@ func classifyPressure(s pressureSnapshot, current int) (int, bool, string) {
 	return pressureL0, false, ""
 }
 
-// Observe applies debounce and hysteresis to a new infrastructure snapshot and
-// returns the effective level, triggering metric family, and whether the level changed.
+// Observe applies debounce (with minimum spacing between counted streak samples)
+// and hysteresis to a new infrastructure snapshot and returns the effective level,
+// triggering metric family, and whether the level changed.
 func (c *pressureController) Observe(now time.Time, snap pressureSnapshot) (int, string, bool) {
 	raw, immediate, metric := classifyPressure(snap, c.level)
 	switch {
@@ -274,18 +282,27 @@ func (c *pressureController) Observe(now time.Time, snap pressureSnapshot) (int,
 		c.downStreak = 0
 		if immediate {
 			c.level, c.metric, c.upStreak = raw, metric, 0
+			c.lastStreakAt = now
 			c.holdUntil = now.Add(c.holdFor(raw))
 			return c.level, c.metric, true
 		}
-		c.upStreak++
+		if c.upStreak == 0 {
+			c.upStreak = 1
+			c.lastStreakAt = now
+		} else if now.Sub(c.lastStreakAt) >= c.policy.minSampleGap {
+			c.upStreak++
+			c.lastStreakAt = now
+		}
 		if c.upStreak >= c.policy.escalateSamples {
 			c.level, c.metric, c.upStreak = raw, metric, 0
+			c.lastStreakAt = now
 			c.holdUntil = now.Add(c.holdFor(raw))
 			return c.level, c.metric, true
 		}
 		return c.level, c.metric, false
 	case raw == c.level:
 		c.upStreak, c.downStreak = 0, 0
+		c.lastStreakAt = time.Time{}
 		if metric != "" {
 			c.metric = metric
 		}
@@ -294,11 +311,19 @@ func (c *pressureController) Observe(now time.Time, snap pressureSnapshot) (int,
 		c.upStreak = 0
 		if now.Before(c.holdUntil) {
 			c.downStreak = 0
+			c.lastStreakAt = time.Time{}
 			return c.level, c.metric, false
 		}
-		c.downStreak++
+		if c.downStreak == 0 {
+			c.downStreak = 1
+			c.lastStreakAt = now
+		} else if now.Sub(c.lastStreakAt) >= c.policy.minSampleGap {
+			c.downStreak++
+			c.lastStreakAt = now
+		}
 		if c.downStreak >= c.policy.recoverSamples {
 			c.level, c.metric, c.downStreak = raw, metric, 0
+			c.lastStreakAt = now
 			if c.level > pressureL0 {
 				c.holdUntil = now.Add(c.holdFor(c.level))
 			} else {
@@ -387,7 +412,9 @@ func (d *historyDriver) pressureBatchGap(level int) time.Duration {
 
 // yieldUnderPressure checks for L2 pressure and, if active, waits in short
 // cancellable steps up to one bounded yield window while re-probing pressure
-// and checking the gate. It never triggers STOP or pause_too_long.
+// and checking the gate. It never triggers STOP or pause_too_long: any real
+// yield clears d.lastOK (so a later not_ready pauses rather than stopping) and
+// shifts an active d.pausedSince forward by the elapsed yield time.
 func (d *historyDriver) yieldUnderPressure(ctx context.Context) (yielded bool, stillHigh bool, err error) {
 	if d.pressureProbe == nil {
 		return false, false, nil
@@ -397,7 +424,16 @@ func (d *historyDriver) yieldUnderPressure(ctx context.Context) (yielded bool, s
 		return false, false, nil
 	}
 	pol := d.pressureCtrl().policy
-	windowEnd := d.now().Add(pol.l2Window)
+	start := d.now()
+	d.lastOK = false
+	defer func() {
+		if !d.pausedSince.IsZero() {
+			if elapsed := d.now().Sub(start); elapsed > 0 {
+				d.pausedSince = d.pausedSince.Add(elapsed)
+			}
+		}
+	}()
+	windowEnd := start.Add(pol.l2Window)
 	for {
 		if err := d.gate(ctx); err != nil {
 			return true, true, err

@@ -29,13 +29,14 @@ func cursorBatchLimit(src history.KBHistorySource) int {
 // completed chats never cause later chats to be skipped and restarts never starve
 // tail conversations.
 type cursorBatch struct {
-	limit      int
-	anchor     string          // last persisted hashed ref rotated past
-	nextAnchor string          // anchor to persist when the current batch completes
-	refs       []string        // ordered hashed refs selected for the active batch (len <= limit)
-	inBatch    map[string]bool // fast membership check for active batch refs
-	served     map[string]bool // refs that have completed their turn in the current batch
-	multiBatch bool            // whether total pending work exceeded limit when this batch formed
+	limit        int
+	anchor       string          // last persisted hashed ref rotated past
+	nextAnchor   string          // anchor to persist when the current batch completes
+	refs         []string        // ordered hashed refs selected for the active batch (len <= limit)
+	inBatch      map[string]bool // fast membership check for active batch refs
+	served       map[string]bool // refs that have completed their turn in the current batch
+	multiBatch   bool            // whether total pending work exceeded limit when this batch formed
+	runLastBatch bool            // whether this batch was formed for run_last chats (only when no regular chat was ready)
 }
 
 func newCursorBatch(limit int, anchor string) *cursorBatch {
@@ -53,6 +54,18 @@ func (b *cursorBatch) setLimit(limit int) {
 		limit = defaultCursorBatchLimit
 	}
 	b.limit = limit
+	if len(b.refs) > b.limit {
+		kept := b.refs[:b.limit]
+		inBatch := make(map[string]bool, len(kept))
+		for _, ref := range kept {
+			inBatch[ref] = true
+		}
+		b.refs = kept
+		b.inBatch = inBatch
+		if len(kept) > 0 {
+			b.nextAnchor = kept[len(kept)-1]
+		}
+	}
 }
 
 func (b *cursorBatch) active() bool { return len(b.refs) > 0 }
@@ -63,13 +76,15 @@ func (b *cursorBatch) reset() {
 	b.served = nil
 	b.nextAnchor = ""
 	b.multiBatch = false
+	b.runLastBatch = false
 }
 
 // selectBatch chooses up to b.limit active cursors from work in deterministic
 // hashed-ref round-robin order starting strictly after b.anchor (wrapping around
 // to the start). Interrupted chats are included first so an interrupted turn
-// still resumes promptly, and run_last chats fill remaining slots only after
-// regular chats.
+// still resumes promptly. Whenever any regular (non-run_last) chat is ready,
+// run_last chats are strictly excluded from the batch so run_last chats only
+// run when no regular chat is ready.
 func (b *cursorBatch) selectBatch(work []historyWork, refOf func(historyWork) string, now time.Time, last func(historyWork) bool) {
 	b.reset()
 	if len(work) == 0 {
@@ -83,17 +98,30 @@ func (b *cursorBatch) selectBatch(work []historyWork, refOf func(historyWork) st
 	}
 	entries := make([]entry, 0, len(work))
 	seen := make(map[string]bool, len(work))
+	hasReadyRegular := false
+	hasReadyRunLast := false
+	regularCount := 0
 	for _, w := range work {
 		ref := refOf(w)
 		if ref == "" || seen[ref] {
 			continue
 		}
 		seen[ref] = true
+		rl := last != nil && last(w)
+		ready := !w.retryAt.After(now)
+		if !rl {
+			regularCount++
+			if ready {
+				hasReadyRegular = true
+			}
+		} else if ready {
+			hasReadyRunLast = true
+		}
 		entries = append(entries, entry{
 			ref:         ref,
 			interrupted: w.interrupted,
-			ready:       !w.retryAt.After(now),
-			runLast:     last != nil && last(w),
+			ready:       ready,
+			runLast:     rl,
 		})
 	}
 	slices.SortFunc(entries, func(a, c entry) int {
@@ -107,7 +135,6 @@ func (b *cursorBatch) selectBatch(work []historyWork, refOf func(historyWork) st
 		}
 	})
 
-	b.multiBatch = len(entries) > b.limit
 	b.inBatch = make(map[string]bool, min(len(entries), b.limit))
 	b.served = make(map[string]bool, min(len(entries), b.limit))
 
@@ -121,13 +148,6 @@ func (b *cursorBatch) selectBatch(work []historyWork, refOf func(historyWork) st
 			b.nextAnchor = ref
 		}
 		return true
-	}
-
-	// 1. Always admit ready interrupted chats first (bounded by b.limit).
-	for _, e := range entries {
-		if e.interrupted && e.ready && !e.runLast {
-			add(e.ref, false)
-		}
 	}
 
 	// Helper to append matching entries in deterministic round-robin order starting after b.anchor.
@@ -159,18 +179,51 @@ func (b *cursorBatch) selectBatch(work []historyWork, refOf func(historyWork) st
 		}
 	}
 
-	// 2. Ready regular chats in keyset round-robin order after b.anchor.
-	appendRotated(func(e entry) bool { return e.ready && !e.runLast }, true)
-	// 3. Ready run_last chats only if regular ready slots remain.
-	appendRotated(func(e entry) bool { return e.ready && e.runLast }, true)
-	// 4. Waiting regular chats (so retry deadlines are observed when nothing is ready).
-	appendRotated(func(e entry) bool { return !e.ready && !e.runLast }, true)
-	// 5. Waiting run_last chats.
-	appendRotated(func(e entry) bool { return !e.ready && e.runLast }, true)
+	switch {
+	case hasReadyRegular:
+		// Strictly exclude run_last chats while any regular chat is ready.
+		b.multiBatch = regularCount > b.limit
+		for _, e := range entries {
+			if e.interrupted && e.ready && !e.runLast {
+				add(e.ref, false)
+			}
+		}
+		appendRotated(func(e entry) bool { return e.ready && !e.runLast }, true)
+	case hasReadyRunLast:
+		// No regular chat is ready anywhere in work: form a run_last batch.
+		b.runLastBatch = true
+		b.multiBatch = len(entries) > b.limit
+		for _, e := range entries {
+			if e.interrupted && e.ready && e.runLast {
+				add(e.ref, false)
+			}
+		}
+		appendRotated(func(e entry) bool { return e.ready && e.runLast }, true)
+	default:
+		// Nothing is ready anywhere in work: observe retry deadlines across regular then run_last chats.
+		b.multiBatch = len(entries) > b.limit
+		appendRotated(func(e entry) bool { return !e.ready && !e.runLast }, true)
+		appendRotated(func(e entry) bool { return !e.ready && e.runLast }, true)
+	}
 
 	if b.nextAnchor == "" && len(b.refs) > 0 {
 		b.nextAnchor = b.refs[len(b.refs)-1]
 	}
+}
+
+// hasRunLastMember reports whether any active unserved member of this batch
+// currently matches last (used when run_last is updated dynamically at gate).
+func (b *cursorBatch) hasRunLastMember(work []historyWork, refOf func(historyWork) string, last func(historyWork) bool) bool {
+	if last == nil || len(b.inBatch) == 0 {
+		return false
+	}
+	for _, w := range work {
+		ref := refOf(w)
+		if b.inBatch[ref] && !b.served[ref] && last(w) {
+			return true
+		}
+	}
+	return false
 }
 
 // indices returns the indices in work that belong to the current active batch

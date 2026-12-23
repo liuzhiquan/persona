@@ -137,10 +137,10 @@ func TestPressureL1StretchesIntervalAndRecovers(t *testing.T) {
 		s := &fakeHistory{
 			info: history.ArchiveSource{ID: testSource, History: true, HistoryFill: "local"},
 			chats: []history.HistoryChat{
-				{ID: "c1", Kind: "group", Estimate: 60},
+				{ID: "c1", Kind: "group", Estimate: 140},
 			},
 			convs: map[string][]history.SourceMessage{
-				"c1": historyConv("c1", 60, recentStart(60, time.Hour), time.Hour),
+				"c1": historyConv("c1", 140, recentStart(140, time.Hour), time.Hour),
 			},
 			pageCap: 10,
 		}
@@ -238,7 +238,7 @@ func TestPressureL2YieldCancelsPromptlyOnContextCancelAndStop(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		var steps atomic.Int32
 		ht.pressureFn = func(context.Context) pressureSnapshot {
-			return pressureSnapshot{ForegroundActive: 2}
+			return pressureSnapshot{DBForegroundWaiting: 2}
 		}
 		ht.d.sleep = func(ctx context.Context, d time.Duration) error {
 			if steps.Add(1) == 2 {
@@ -264,7 +264,7 @@ func TestPressureL2YieldCancelsPromptlyOnContextCancelAndStop(t *testing.T) {
 		ht.plan(true, nil)
 		var steps atomic.Int32
 		ht.pressureFn = func(context.Context) pressureSnapshot {
-			return pressureSnapshot{DBPoolSaturatedDelta: 1}
+			return pressureSnapshot{DBForegroundWaiting: 1}
 		}
 		ht.d.sleep = func(ctx context.Context, d time.Duration) error {
 			if steps.Add(1) == 2 {
@@ -357,4 +357,174 @@ func TestStandaloneDriverWithoutPressureProviderDegradesSafely(t *testing.T) {
 	if r.cursorBatchLimit != defaultCursorBatchLimit {
 		t.Fatalf("default cursorBatchLimit = %d, want %d", r.cursorBatchLimit, defaultCursorBatchLimit)
 	}
+}
+
+func TestPressureL2YieldClearsLastOKSoNotReadyPausesInsteadOfStop(t *testing.T) {
+	notReady := &testWireError{Code: "NOT_READY"}
+	src := &fakeHistory{
+		chats:   []history.HistoryChat{{ID: "c1", Kind: "dm", Estimate: 40}},
+		convs:   map[string][]history.SourceMessage{"c1": historyConv("c1", 40, recentStart(40, time.Hour), time.Hour)},
+		pageCap: 10,
+	}
+	ht := newHistoryTest(t, src)
+	ht.plan(true, nil)
+
+	// Page 1 succeeds (setting d.lastOK = true), then an L2 yield runs before page 2,
+	// and page 2 returns NOT_READY. Because the L2 yield cleared d.lastOK, NOT_READY
+	// must pause and resume rather than writing STOP(not_ready_after_call).
+	var yieldUntil time.Time
+	var injectedNotReady bool
+	src.hook = func(k int, _ history.HistoryQuery) (history.HistoryPage, error, bool) {
+		switch k {
+		case 1:
+			yieldUntil = ht.clock.Now().Add(15 * time.Second)
+			return history.HistoryPage{}, nil, false
+		case 2:
+			if !injectedNotReady {
+				injectedNotReady = true
+				return history.HistoryPage{}, notReady, true
+			}
+		}
+		return history.HistoryPage{}, nil, false
+	}
+	var yielded bool
+	ht.pressureFn = func(context.Context) pressureSnapshot {
+		if !yieldUntil.IsZero() && ht.clock.Now().Before(yieldUntil) {
+			yielded = true
+			return pressureSnapshot{DBForegroundWaiting: 2}
+		}
+		return pressureSnapshot{}
+	}
+
+	ht.run()
+
+	if !yielded || !injectedNotReady {
+		t.Fatalf("test did not exercise both L2 yield (%v) and NOT_READY (%v)", yielded, injectedNotReady)
+	}
+	if stop, stopped := readStop(ht.e); stopped {
+		t.Fatalf("NOT_READY after L2 yield wrote STOP: %+v", stop)
+	}
+	if st := ht.d.status(testSource); st.LastPause == nil || st.LastPause.Args["code"] != "not_ready" {
+		t.Fatalf("expected transient not_ready pause after L2 yield, got %+v", st.LastPause)
+	}
+	if got := ht.state("c1").State; got != history.HistoryDone {
+		t.Fatalf("chat state = %q, want done", got)
+	}
+}
+
+func TestPressureL2YieldExcludedFromPauseTooLongBudget(t *testing.T) {
+	busy := &testWireError{Code: "BUSY"}
+	src := &fakeHistory{
+		chats:   []history.HistoryChat{{ID: "c1", Kind: "dm", Estimate: 30}},
+		convs:   map[string][]history.SourceMessage{"c1": historyConv("c1", 30, recentStart(30, time.Hour), time.Hour)},
+		pageCap: 10,
+	}
+	ht := newHistoryTest(t, src)
+	ht.plan(true, nil)
+
+	// Sequence: transient pause #1 (sets d.pausedSince) -> L2 yield lasting > 2h
+	// (historyPauseMost + 15m) -> transient pause #2 -> success.
+	// L2 yield time must NOT count toward the 2h pause_too_long budget.
+	var yieldUntil time.Time
+	var busyCount int
+	var yielded bool
+	src.hook = func(_ int, _ history.HistoryQuery) (history.HistoryPage, error, bool) {
+		if busyCount == 0 {
+			busyCount++
+			// Schedule L2 pressure right after transient pause #1 finishes (30s).
+			yieldUntil = ht.clock.Now().Add(time.Minute + historyPauseMost + 15*time.Minute)
+			return history.HistoryPage{}, busy, true
+		}
+		if busyCount == 1 {
+			busyCount++
+			return history.HistoryPage{}, busy, true
+		}
+		return history.HistoryPage{}, nil, false
+	}
+	ht.pressureFn = func(context.Context) pressureSnapshot {
+		if busyCount == 1 && !yieldUntil.IsZero() && ht.clock.Now().Before(yieldUntil) {
+			yielded = true
+			return pressureSnapshot{DBForegroundWaiting: 2}
+		}
+		return pressureSnapshot{}
+	}
+
+	ht.run()
+
+	if !yielded || busyCount != 2 {
+		t.Fatalf("test did not exercise transient-pause -> >2h L2 yield (%v) -> transient-pause (%d)", yielded, busyCount)
+	}
+	if stop, stopped := readStop(ht.e); stopped {
+		t.Fatalf("L2 yield time tripped pause_too_long STOP: %+v", stop)
+	}
+	if got := ht.state("c1").State; got != history.HistoryDone {
+		t.Fatalf("chat state = %q, want done", got)
+	}
+}
+
+func TestPressureOverlappingRequestsBackToBackAndNonForegroundIsolation(t *testing.T) {
+	t.Run("overlapping foreground requests cap at debounced L1 and never enter L2", func(t *testing.T) {
+		ctrl := newPressureController(defaultPressurePolicy())
+		now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+
+		// First sample with 5 overlapping foreground requests: still L0 (debounced).
+		if lvl, _, changed := ctrl.Observe(now, pressureSnapshot{ForegroundActive: 5}); lvl != pressureL0 || changed {
+			t.Fatalf("first fg_active sample escalated: level=%v changed=%v", lvl, changed)
+		}
+		// Spaced consecutive samples reach L1, never L2.
+		for i := 1; i <= 10; i++ {
+			lvl, metric, _ := ctrl.Observe(now.Add(time.Duration(i)*2*time.Second), pressureSnapshot{ForegroundActive: 8})
+			if lvl != pressureL1 || metric != "fg_active" {
+				t.Fatalf("step %d with overlapping fg_active: level=%v metric=%q, want L1/fg_active", i, lvl, metric)
+			}
+		}
+	})
+
+	t.Run("back-to-back samples within minSampleGap never bypass debounce", func(t *testing.T) {
+		ctrl := newPressureController(defaultPressurePolicy())
+		now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+
+		// Rapid back-to-back samples (0ms, 10ms, 200ms, 900ms) represent the same sampling window
+		// (e.g., source.go loop probe immediately followed by call.go paced probe) and must NOT escalate.
+		for _, delta := range []time.Duration{0, 10 * time.Millisecond, 200 * time.Millisecond, 900 * time.Millisecond} {
+			if lvl, _, changed := ctrl.Observe(now.Add(delta), pressureSnapshot{IOFullAvg10: 25.0}); lvl != pressureL0 || changed {
+				t.Fatalf("back-to-back sample at +%v bypassed debounce: level=%v changed=%v", delta, lvl, changed)
+			}
+		}
+		// Once >= minSampleGap (1s) elapses, the next sustained sample escalates cleanly.
+		if lvl, metric, changed := ctrl.Observe(now.Add(time.Second), pressureSnapshot{IOFullAvg10: 25.0}); lvl != pressureL2 || metric != "io_psi" || !changed {
+			t.Fatalf("spaced sample after minSampleGap: level=%v metric=%q changed=%v, want L2/io_psi/true", lvl, metric, changed)
+		}
+	})
+
+	t.Run("non-foreground pool saturation and routine 55P03 lock refusals never enter L2", func(t *testing.T) {
+		ctrl := newPressureController(defaultPressurePolicy())
+		now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+
+		// Process-wide saturation or routine 55P03 lock refusals with low foreground DB utilization
+		// must stay L0 and never stall into L2.
+		for i := range 6 {
+			snap := pressureSnapshot{
+				DBForegroundWaiting:     0,
+				DBForegroundUtilization: 25,
+				DBPoolSaturatedDelta:    4,
+				DBLockContentionDelta:   10,
+			}
+			if lvl, _, _ := ctrl.Observe(now.Add(time.Duration(i)*2*time.Second), snap); lvl != pressureL0 {
+				t.Fatalf("step %d non-foreground saturation/55P03 escalated to %v, want L0", i, lvl)
+			}
+		}
+
+		// Even with moderate foreground DB utilization (65%), routine 55P03 caps at L1 and never enters L2.
+		for i := range 6 {
+			snap := pressureSnapshot{
+				DBForegroundWaiting:     0,
+				DBForegroundUtilization: 65,
+				DBLockContentionDelta:   10,
+			}
+			if lvl, _, _ := ctrl.Observe(now.Add(time.Duration(20+i*2)*time.Second), snap); lvl > pressureL1 {
+				t.Fatalf("step %d routine 55P03 at moderate fg util escalated to L2", i)
+			}
+		}
+	})
 }

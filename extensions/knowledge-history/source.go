@@ -537,9 +537,15 @@ func (d *historyDriver) runSource(ctx context.Context, src history.KBHistorySour
 			return 0, 0, nil
 		}
 		for range 2 {
+			last := d.lastFilter()
 			batch.setLimit(d.cursorBatchLimit)
+			if batch.active() && last != nil && (batch.runLastBatch || batch.hasRunLastMember(work, refOf, last)) && otherReady(work, now, last) {
+				// Never serve a run_last chat while any regular chat is ready (including after
+				// retry expiry, newly released chats, or dynamic run_last config updates).
+				batch.reset()
+			}
 			if !batch.active() {
-				batch.selectBatch(work, refOf, now, d.lastFilter())
+				batch.selectBatch(work, refOf, now, last)
 			}
 			indices := batch.indices(work, refOf)
 			if len(indices) == 0 {
@@ -547,10 +553,10 @@ func (d *historyDriver) runSource(ctx context.Context, src history.KBHistorySour
 					return 0, 0, err
 				}
 				batch.setLimit(d.cursorBatchLimit)
-				batch.selectBatch(work, refOf, now, d.lastFilter())
+				batch.selectBatch(work, refOf, now, last)
 				indices = batch.indices(work, refOf)
 			}
-			next, delay := nextHistoryWorkSubset(work, indices, start, now, d.lastFilter(), d.rank, d.lastTurn)
+			next, delay := nextHistoryWorkSubset(work, indices, start, now, last, d.rank, d.lastTurn)
 			if delay > 0 && batch.hasReadyOutside(work, refOf, now) {
 				if err := completeBatch(); err != nil {
 					return 0, 0, err
