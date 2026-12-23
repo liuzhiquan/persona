@@ -141,6 +141,7 @@ type fakeStore struct {
 	mu               sync.Mutex
 	entries          map[string]fakeEntry
 	onCompare        func(key string, expected int64, value any) (handled bool, rev int64, saved bool, err error)
+	onRead           func(key string) (handled bool, rev int64, ok bool, err error)
 	onAfterBatchRead func()
 }
 
@@ -195,6 +196,14 @@ func (f *fakeStore) SettingsWithRevisions(_ context.Context, dest map[string]any
 }
 
 func (f *fakeStore) SettingWithRevision(_ context.Context, key string, out any) (int64, bool, error) {
+	f.mu.Lock()
+	hook := f.onRead
+	f.mu.Unlock()
+	if hook != nil {
+		if handled, rev, ok, err := hook(key); handled {
+			return rev, ok, err
+		}
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	e, ok := f.entries[key]
@@ -1321,4 +1330,361 @@ func TestAdmitUnlockedVerifiesRowOnReloadAndNonRetryableFollowUpError(t *testing
 			t.Fatalf("err = %v, want nil when follow-up flush hits ErrNotReady but DB still holds committed message", err)
 		}
 	})
+
+	t.Run("loaded false with row modified by another writer but m1 still present returns nil", func(t *testing.T) {
+		st := newFakeStore()
+		book, live := openReadyBook(t, st, testDoc{Queue: map[string][]testMsg{"conv-a": {{OnceID: "m0", Text: "base"}}}})
+		persisted := cloneTestDoc(live)
+
+		committed := make(chan struct{})
+		release := make(chan struct{})
+		st.onCompare = func(key string, expected int64, value any) (bool, int64, bool, error) {
+			if key == "assistant.relay.conv:conv-a" {
+				rev, saved, err := st.compare(key, expected, value)
+				close(committed)
+				<-release
+				return true, rev, saved, err
+			}
+			return false, 0, false, nil
+		}
+
+		var mu sync.Mutex
+		loaded := true
+		done := make(chan error, 1)
+		go func() {
+			mu.Lock()
+			defer mu.Unlock()
+			done <- AdmitUnlocked(context.Background(), book, &mu, &live, &persisted, &loaded, "conv-a", true,
+				cloneTestDoc,
+				func(cand *testDoc) {
+					cand.Queue["conv-a"] = append(cand.Queue["conv-a"], testMsg{OnceID: "m1", Text: "kept"})
+				}, mergeTestDocDelta, nil, nil)
+		}()
+
+		<-committed
+		// Advance DB conv-a to rev 3 with an extra message alongside m1 so verifyCommittedRow
+		// bypasses the equal-rev fast path and exercises the merge verification branch.
+		mu.Lock()
+		st.putDirect("assistant.relay.conv:conv-a", map[string]any{
+			"queue": []testMsg{
+				{OnceID: "m0", Text: "base"},
+				{OnceID: "m1", Text: "kept"},
+				{OnceID: "m_other", Text: "concurrent"},
+			},
+		})
+		loaded = false
+		mu.Unlock()
+		close(release)
+
+		if err := <-done; err != nil {
+			t.Fatalf("err = %v, want nil when modified DB row still holds m1", err)
+		}
+	})
+
+	t.Run("loaded false when verify reread fails returns ErrReloaded", func(t *testing.T) {
+		st := newFakeStore()
+		book, live := openReadyBook(t, st, testDoc{Queue: map[string][]testMsg{"conv-a": {{OnceID: "m0", Text: "base"}}}})
+		persisted := cloneTestDoc(live)
+
+		committed := make(chan struct{})
+		release := make(chan struct{})
+		st.onCompare = func(key string, expected int64, value any) (bool, int64, bool, error) {
+			if key == "assistant.relay.conv:conv-a" {
+				rev, saved, err := st.compare(key, expected, value)
+				close(committed)
+				<-release
+				return true, rev, saved, err
+			}
+			return false, 0, false, nil
+		}
+
+		var mu sync.Mutex
+		loaded := true
+		done := make(chan error, 1)
+		go func() {
+			mu.Lock()
+			defer mu.Unlock()
+			done <- AdmitUnlocked(context.Background(), book, &mu, &live, &persisted, &loaded, "conv-a", true,
+				cloneTestDoc,
+				func(cand *testDoc) {
+					cand.Queue["conv-a"] = append(cand.Queue["conv-a"], testMsg{OnceID: "m1", Text: "unverified"})
+				}, mergeTestDocDelta, nil, nil)
+		}()
+
+		<-committed
+		mu.Lock()
+		st.onRead = func(key string) (bool, int64, bool, error) {
+			if key == "assistant.relay.conv:conv-a" {
+				return true, 0, false, io.ErrUnexpectedEOF
+			}
+			return false, 0, false, nil
+		}
+		loaded = false
+		mu.Unlock()
+		close(release)
+
+		if err := <-done; !errors.Is(err, ErrReloaded) {
+			t.Fatalf("err = %v, want ErrReloaded when verify reread fails", err)
+		}
+	})
+
+	t.Run("non-retryable follow-up flush error with loaded true clears loaded and returns ErrReloaded", func(t *testing.T) {
+		st := newFakeStore()
+		book, live := openReadyBook(t, st, testDoc{Queue: map[string][]testMsg{"conv-a": {{OnceID: "m0", Text: "base"}}}})
+		persisted := cloneTestDoc(live)
+
+		committed := make(chan struct{})
+		release := make(chan struct{})
+		var callMu sync.Mutex
+		calls := 0
+		st.onCompare = func(key string, expected int64, value any) (bool, int64, bool, error) {
+			if key == "assistant.relay.conv:conv-a" {
+				callMu.Lock()
+				calls++
+				c := calls
+				callMu.Unlock()
+				switch c {
+				case 1:
+					rev, saved, err := st.compare(key, expected, value)
+					close(committed)
+					<-release
+					return true, rev, saved, err
+				case 2:
+					// Non-retryable error (context.Canceled is excluded from db.IsTransientWriteError).
+					return true, 0, false, context.Canceled
+				}
+			}
+			return false, 0, false, nil
+		}
+
+		var mu sync.Mutex
+		loaded := true
+		postCalled := false
+		done := make(chan error, 1)
+		go func() {
+			mu.Lock()
+			defer mu.Unlock()
+			done <- AdmitUnlocked(context.Background(), book, &mu, &live, &persisted, &loaded, "conv-a", true,
+				cloneTestDoc,
+				func(cand *testDoc) {
+					cand.Queue["conv-a"] = append(cand.Queue["conv-a"], testMsg{OnceID: "m1", Text: "wiped"})
+				}, mergeTestDocDelta, nil, func(error) { postCalled = true })
+		}()
+
+		<-committed
+		mu.Lock()
+		ansQueue := []testMsg{{OnceID: "m0", Text: "base"}, {OnceID: "ans", Text: "overwrite"}}
+		st.putDirect("assistant.relay.conv:conv-a", map[string]any{"queue": ansQueue})
+		live.Queue["conv-a"] = slices.Clone(ansQueue)
+		persisted = cloneTestDoc(live)
+		book.Invalidate()
+		mu.Unlock()
+		close(release)
+
+		if err := <-done; !errors.Is(err, ErrReloaded) {
+			t.Fatalf("err = %v, want ErrReloaded on non-retryable follow-up error after overwrite", err)
+		}
+		mu.Lock()
+		stillLoaded := loaded
+		mu.Unlock()
+		if stillLoaded {
+			t.Fatal("expected loaded to be cleared to false before returning ErrReloaded")
+		}
+		if postCalled {
+			t.Fatal("onPostCommitErr should not be called when returning ErrReloaded")
+		}
+	})
+}
+
+// TestAdmitUnlockedFollowUpFlushRegistersInFlightForConcurrentWholeSave reproduces the P1 race:
+// while AdmitUnlocked's post-Invalidate follow-up flush is in flight with mu released, a concurrent
+// whole-state save runs under mu, hits a conflict reread seeing [m0, ans], and calls KeepInFlight.
+// Because the follow-up flush registered conv-a in b.flying with its post-Invalidate baseline [m0, ans],
+// KeepInFlight preserves m1 so both memory and DB keep [m0, ans, m1].
+func TestAdmitUnlockedFollowUpFlushRegistersInFlightForConcurrentWholeSave(t *testing.T) {
+	st := newFakeStore()
+	initial := testDoc{Queue: map[string][]testMsg{
+		"conv-a": {{OnceID: "m0", Text: "base"}},
+		"conv-b": {{OnceID: "b0", Text: "other"}},
+	}}
+	book, live := openReadyBook(t, st, initial)
+	persisted := cloneTestDoc(live)
+
+	committedA := make(chan struct{})
+	releaseCommit := make(chan struct{})
+	followUpPaused := make(chan struct{})
+	releaseFollowUp := make(chan struct{})
+	var callMu sync.Mutex
+	calls := 0
+	st.onCompare = func(key string, expected int64, value any) (bool, int64, bool, error) {
+		if key == "assistant.relay.conv:conv-a" {
+			callMu.Lock()
+			calls++
+			c := calls
+			callMu.Unlock()
+			switch c {
+			case 1:
+				rev, saved, err := st.compare(key, expected, value)
+				close(committedA)
+				<-releaseCommit
+				return true, rev, saved, err
+			case 2:
+				close(followUpPaused)
+				<-releaseFollowUp
+				return false, 0, false, nil
+			}
+		}
+		return false, 0, false, nil
+	}
+
+	var mu sync.Mutex
+	loaded := true
+	admitDone := make(chan error, 1)
+	go func() {
+		mu.Lock()
+		defer mu.Unlock()
+		admitDone <- AdmitUnlocked(context.Background(), book, &mu, &live, &persisted, &loaded, "conv-a", true,
+			cloneTestDoc,
+			func(cand *testDoc) {
+				cand.Queue["conv-a"] = append(cand.Queue["conv-a"], testMsg{OnceID: "m1", Text: "admitted"})
+			}, mergeTestDocDelta, nil, nil)
+	}()
+
+	<-committedA
+	// Out-of-band CommitTodoAnswer overwrites conv-a to [m0, ans], updates live/persisted, and calls Invalidate.
+	mu.Lock()
+	ansQueue := []testMsg{{OnceID: "m0", Text: "base"}, {OnceID: "ans", Text: "answer"}}
+	st.putDirect("assistant.relay.conv:conv-a", map[string]any{"queue": ansQueue})
+	live.Queue["conv-a"] = slices.Clone(ansQueue)
+	persisted = cloneTestDoc(live)
+	book.Invalidate()
+	mu.Unlock()
+	close(releaseCommit)
+
+	// Wait until follow-up flush has advanced persisted to live and paused mid-CAS with mu released.
+	<-followUpPaused
+
+	// Simulate a concurrent whole-state save under mu (commitRelayLocked + commitRelayWithLocked):
+	// conflict reread reads [m0, ans] from DB and runs KeepInFlight before merging base->target.
+	mu.Lock()
+	live.Queue["conv-b"] = append(live.Queue["conv-b"], testMsg{OnceID: "b1", Text: "concurrent-save"})
+	base := cloneTestDoc(persisted)
+	target := cloneTestDoc(live)
+	var fresh testDoc
+	rereadVer, _, err := book.SettingWithRevision(context.Background(), "assistant.relay", &fresh)
+	if err != nil {
+		mu.Unlock()
+		t.Fatalf("SettingWithRevision: %v", err)
+	}
+	fresh = KeepInFlight(book, fresh, live, mergeTestDocDelta)
+	merged := mergeTestDocDelta(base, target, fresh)
+	if _, saved, err := book.CompareSettingRevision(context.Background(), "assistant.relay", rereadVer, merged); err != nil || !saved {
+		mu.Unlock()
+		t.Fatalf("concurrent whole-state CompareSettingRevision: saved=%v err=%v", saved, err)
+	}
+	persisted = cloneTestDoc(merged)
+	book.SyncInFlight(&persisted)
+	live = cloneTestDoc(merged)
+	mu.Unlock()
+
+	close(releaseFollowUp)
+	if err := <-admitDone; err != nil {
+		t.Fatalf("AdmitUnlocked: %v", err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(book.flying) != 0 {
+		t.Fatalf("expected b.flying to be empty after follow-up flush, got %d entries", len(book.flying))
+	}
+	if len(live.Queue["conv-a"]) != 3 || live.Queue["conv-a"][0].OnceID != "m0" || live.Queue["conv-a"][1].OnceID != "ans" || live.Queue["conv-a"][2].OnceID != "m1" {
+		t.Fatalf("live dropped m1 during concurrent whole-state save: %+v", live.Queue["conv-a"])
+	}
+	if len(persisted.Queue["conv-a"]) != 3 || persisted.Queue["conv-a"][2].OnceID != "m1" {
+		t.Fatalf("persisted dropped m1 during concurrent whole-state save: %+v", persisted.Queue["conv-a"])
+	}
+	var dbRow struct {
+		Queue []testMsg `json:"queue"`
+	}
+	if _, ok, err := st.SettingWithRevision(context.Background(), "assistant.relay.conv:conv-a", &dbRow); err != nil || !ok {
+		t.Fatalf("read conv-a from DB: ok=%v err=%v", ok, err)
+	}
+	if len(dbRow.Queue) != 3 || dbRow.Queue[0].OnceID != "m0" || dbRow.Queue[1].OnceID != "ans" || dbRow.Queue[2].OnceID != "m1" {
+		t.Fatalf("DB dropped m1 during concurrent whole-state save: got %+v, want [m0 ans m1]", dbRow.Queue)
+	}
+}
+
+// TestAdmitUnlockedLateCommitAfterInvalidatePreservesOnceIDForIdempotentReplay pins that
+// when a late commit returns after Invalidate and existing.rev >= nextRev, AdmitUnlocked
+// re-merges the message with its exact OnceID intact so receiver-side once_id deduplication
+// (Deliveries.OnceQueued) remains idempotent if already delivered, while recovering it if
+// an out-of-band write overwrote it.
+func TestAdmitUnlockedLateCommitAfterInvalidatePreservesOnceIDForIdempotentReplay(t *testing.T) {
+	st := newFakeStore()
+	book, live := openReadyBook(t, st, testDoc{Queue: map[string][]testMsg{"conv-a": {{OnceID: "m0", Text: "base"}}}})
+	persisted := cloneTestDoc(live)
+
+	committed := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	st.onCompare = func(key string, expected int64, value any) (bool, int64, bool, error) {
+		if key == "assistant.relay.conv:conv-a" {
+			rev, saved, err := st.compare(key, expected, value)
+			once.Do(func() {
+				close(committed)
+				<-release
+			})
+			return true, rev, saved, err
+		}
+		return false, 0, false, nil
+	}
+
+	var mu sync.Mutex
+	loaded := true
+	done := make(chan error, 1)
+	go func() {
+		mu.Lock()
+		defer mu.Unlock()
+		done <- AdmitUnlocked(context.Background(), book, &mu, &live, &persisted, &loaded, "conv-a", true,
+			cloneTestDoc,
+			func(cand *testDoc) {
+				cand.Queue["conv-a"] = append(cand.Queue["conv-a"], testMsg{OnceID: "relay-once-1", Text: "durable"})
+			}, mergeTestDocDelta, nil, nil)
+	}()
+
+	<-committed
+	// Simulate Invalidate + a whole-state save advancing b.rows[conv-a].rev to >= nextRev (rev 3)
+	// without relay-once-1 in live/DB.
+	mu.Lock()
+	ansQueue := []testMsg{{OnceID: "m0", Text: "base"}, {OnceID: "ans", Text: "answer"}}
+	st.putDirect("assistant.relay.conv:conv-a", map[string]any{"queue": ansQueue})
+	live.Queue["conv-a"] = slices.Clone(ansQueue)
+	persisted = cloneTestDoc(live)
+	book.Invalidate()
+	var fresh testDoc
+	ver, _, err := book.SettingWithRevision(context.Background(), "assistant.relay", &fresh)
+	if err != nil {
+		mu.Unlock()
+		t.Fatalf("SettingWithRevision: %v", err)
+	}
+	if _, saved, err := book.CompareSettingRevision(context.Background(), "assistant.relay", ver, fresh); err != nil || !saved {
+		mu.Unlock()
+		t.Fatalf("CompareSettingRevision advancing rev after Invalidate: saved=%v err=%v", saved, err)
+	}
+	mu.Unlock()
+	close(release)
+
+	if err := <-done; err != nil {
+		t.Fatalf("AdmitUnlocked: %v", err)
+	}
+
+	var dbRow struct {
+		Queue []testMsg `json:"queue"`
+	}
+	if _, ok, err := st.SettingWithRevision(context.Background(), "assistant.relay.conv:conv-a", &dbRow); err != nil || !ok {
+		t.Fatalf("read conv-a from DB: ok=%v err=%v", ok, err)
+	}
+	if len(dbRow.Queue) != 3 || dbRow.Queue[2].OnceID != "relay-once-1" || dbRow.Queue[2].Text != "durable" {
+		t.Fatalf("re-merged message lost stable OnceID: %+v", dbRow.Queue)
+	}
 }

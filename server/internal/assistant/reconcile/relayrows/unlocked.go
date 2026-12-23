@@ -323,6 +323,17 @@ func AdmitUnlocked[S any](
 			_ = copyConversation(persisted, &cand, conv)
 			return nil
 		}
+		beforeRaw, berr := section(&beforeFollowUp, conv)
+		if berr == nil {
+			if b.flying == nil {
+				b.flying = map[string]*inFlight{}
+			}
+			if f := b.flying[conv]; f != nil {
+				f.count++
+			} else {
+				b.flying[conv] = &inFlight{count: 1, before: beforeRaw}
+			}
+		}
 		_, verBefore := b.current()
 		mu.Unlock()
 		muHeld = false
@@ -340,6 +351,13 @@ func AdmitUnlocked[S any](
 		})
 		mu.Lock()
 		muHeld = true
+		if berr == nil {
+			if f := b.flying[conv]; f != nil {
+				if f.count--; f.count == 0 {
+					delete(b.flying, conv)
+				}
+			}
+		}
 		if ferr != nil {
 			curEpoch, curVer := b.current()
 			if curEpoch == epoch && curVer == verBefore {
