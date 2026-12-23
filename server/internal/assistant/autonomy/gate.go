@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"unicode"
@@ -78,6 +79,7 @@ func isPhysicalSecretOrForm(ix proto.Interaction) bool {
 // extension's manifest (confirm_always or not) or its SKILL.md says, as EvaluatePhoneWrite does for
 // phone_home_control locks. toolName is the card's tool name as it came (ix.ToolName); it is canonicalized here with
 // its case kept (credentialToolName), so callers cannot hand it a lowercased name that hides camelCase words.
+// The lock and alarm check also recognizes unlock and disarm in camelCase names.
 func credentialOrLockWrite(toolName string) bool {
 	inner := credentialToolName(toolName)
 	if connectorwire.SensitiveWriteName(inner) {
@@ -88,7 +90,8 @@ func credentialOrLockWrite(toolName string) bool {
 			return true
 		}
 	}
-	return false
+	words := connectorwire.ActionWords(inner)
+	return slices.Contains(words, "unlock") || slices.Contains(words, "disarm")
 }
 
 // credentialToolName is canonicalInnerTool(toolName) with the letters' case of toolName kept: SensitiveWriteName splits

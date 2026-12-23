@@ -3,7 +3,6 @@ package hub
 import (
 	"net/http"
 	"net/netip"
-	"time"
 
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/hub/httpauth"
@@ -20,16 +19,8 @@ func (h *Hub) adminDB() (adminStore, bool) {
 	return s, ok && h.store != nil
 }
 
+// hashAdminPassword keeps the root fixture name used by the artifact/admin HTTP tests; the Argon2 core is httpauth's.
 func hashAdminPassword(password string) (string, error) { return httpauth.HashAdminPassword(password) }
-
-func checkAdminPassword(encoded, password string) bool {
-	return httpauth.CheckAdminPassword(encoded, password)
-}
-
-func adminPasswordProblem(password string) error { return httpauth.AdminPasswordProblem(password) }
-
-// adminPasswordMin stays as the root constant the locale golden test references.
-const adminPasswordMin = httpauth.AdminPasswordMin
 
 func sha256Hex(s string) string { return httpauth.SHA256Hex(s) }
 func randomToken() string       { return httpauth.RandomToken() }
@@ -44,25 +35,7 @@ func (h *Hub) adminSession(w http.ResponseWriter, r *http.Request) (*db.AdminSes
 	return h.adminCore().Session(w, r)
 }
 
-func (h *Hub) startAdminSession(w http.ResponseWriter, r *http.Request, store adminStore) (*db.AdminSession, error) {
-	return h.adminCore().StartSession(w, r, store)
-}
-
-func (h *Hub) adminSessionHours() int { return h.adminCore().SessionHours() }
-
-func (h *Hub) adminStateView(r *http.Request, store adminStore, s *db.AdminSession) (adminStateView, error) {
-	return h.adminCore().StateView(r, store, s)
-}
-
-type adminStateView = httpauth.StateView
-
-func (h *Hub) adminSignedIn(w http.ResponseWriter, r *http.Request, store adminStore) {
-	h.adminCore().SignedIn(w, r, store)
-}
-
-func (h *Hub) adminRetry(r *http.Request) time.Duration { return h.adminCore().RetryForTest(r) }
-func (h *Hub) adminFailed(r *http.Request)              { h.adminCore().FailedForTest(r) }
-func (h *Hub) adminLANSource(r *http.Request) bool      { return h.adminCore().LANSource(r) }
+func (h *Hub) adminLANSource(r *http.Request) bool { return h.adminCore().LANSource(r) }
 
 func (h *Hub) publicAdminLimits() SecurityConfig {
 	v := httpauth.PublicLimits(h.httpSecurity())
@@ -89,10 +62,6 @@ func (h *Hub) httpSecurity() httpauth.SecurityView {
 		AuthBlockSeconds:      h.cfg.Security.AuthBlockSeconds,
 		AuthMaxSources:        h.cfg.Security.AuthMaxSources,
 	}
-}
-
-func (h *Hub) adminRateLimited(w http.ResponseWriter, r *http.Request) bool {
-	return h.adminCore().RateLimited(w, r)
 }
 
 // Access-scope rules live in hub/httpauth/admin_access.go. The root keeps the adminScope adapter, the ifacePrefix

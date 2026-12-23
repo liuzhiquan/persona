@@ -572,7 +572,7 @@ func TestLinkSwitchHoldsTheComputer(t *testing.T) {
 	requireNoError(t, resultError(beginFixtureSwitch(h, "lsw-box", op)))
 	requireErrorIs(t, resultError(h.moveMachine(ctx, "lsw-box", "m-0e0e0e")), errLinkSwitchInProgress)
 	mux := http.NewServeMux()
-	h.adminMachineRoutes(mux)
+	h.adminCore().RegisterMachineRoutes(mux, h.machineRevokeDeps)
 	w := langRecorder{httptest.NewRecorder(), i18n.Ja}
 	mux.ServeHTTP(w, httptest.NewRequest("DELETE", "/api/v1/admin/machines/lsw-box", nil))
 	var body map[string]any

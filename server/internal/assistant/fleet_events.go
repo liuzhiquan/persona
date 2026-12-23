@@ -32,8 +32,7 @@ import (
 // nodeEventCheckWait bounds the tombstone check of a node's event (#18578: never hold the node's read loop).
 const nodeEventCheckWait = 3 * time.Second
 
-// InputQueued takes the hub's report of a send the node answered queued (assistantwire.EventInputQueued) as the node's
-// own. It names the conversation as the apps do, a logical one, so it skips NodeEvent's check of a node's segments.
+// InputQueued takes the hub's report of a queued send as the node's own, less NodeEvent's segment check: it names a logical conversation.
 func (s *Service) InputQueued(raw json.RawMessage) { s.nodeEvent(assistantwire.QueuedTurn(raw)) }
 
 // NodeEvent takes a node's event before the hub does (devices.Options.Event); false: the hub does not get it.

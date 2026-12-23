@@ -90,8 +90,9 @@ func TestSourceTodoRollbackAndDeletedReplay(t *testing.T) {
 	if _, err := d.pool.Exec(ctx, "DELETE FROM todos WHERE id='good'"); err != nil {
 		t.Fatal(err)
 	}
-	if _, created, err = d.CreateSourceTodo(ctx, "owner", "connector-A", "message-42", good); err != ErrTodoNotFound || created {
-		t.Fatalf("deleted replay: created=%v err=%v", created, err)
+	row, created, err = d.CreateSourceTodo(ctx, "owner", "connector-A", "message-42", good)
+	if err != ErrTodoNotFound || created || row.ID != "good" {
+		t.Fatalf("deleted replay: row=%+v created=%v err=%v, want claimed id good", row, created, err)
 	}
 }
 

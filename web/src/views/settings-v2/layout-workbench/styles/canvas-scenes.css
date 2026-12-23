@@ -153,11 +153,14 @@
 }
 
 .uil-composer-drop-slot {
+  min-height: 28px;
   border-radius: var(--radius-control);
   transition: background-color 120ms ease, outline-color 120ms ease, box-shadow 120ms ease;
 }
 
 .uil-composer-drop-slot[data-drop-eligible="true"] {
+  min-width: 56px;
+  padding: 2px 4px;
   outline: 1.5px dashed color-mix(in srgb, var(--accent) 55%, var(--line-strong));
   outline-offset: 2px;
   background: color-mix(in srgb, var(--accent-tint) 42%, transparent);

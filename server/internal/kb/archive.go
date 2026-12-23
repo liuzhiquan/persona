@@ -165,6 +165,9 @@ type Engine struct {
 	// recordings is the recording module's write side (recording_port.go: RecordingProvider, SetRecordingProvider); nil
 	// without the module.
 	recordings recordingwire.Provider
+
+	// backgroundWait is the assistant's pressure gate for index updates; nil in standalone use.
+	backgroundWait func(context.Context) error
 }
 
 // Retries are the knowledge base steps' failures and when each may be tried again (retrySet, one per step).

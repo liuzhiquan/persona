@@ -2,8 +2,6 @@ package node
 
 import "github.com/nwverse/persona/server/internal/node/codexrewrite"
 
-// Only file names of the selected processes are retained. A failed scan cannot
-// establish the absence of a writer, even when some descriptors were readable.
 func scanOpenRollouts(processes []codexProcess) (map[int][]string, bool) {
 	pids := make([]int, 0, len(processes))
 	for _, p := range processes {
@@ -25,4 +23,13 @@ func (n *Node) writersIncomplete(pass *codexListPass) bool {
 		return r.writers.Incomplete(r.writerScan, nil)
 	}
 	return r.writers.Incomplete(r.writerScan, pass.writers)
+}
+
+func (n *Node) writerSnapshotReplaced(pass *codexListPass) bool {
+	if n.codices == nil || pass == nil || pass.writers == nil {
+		return false
+	}
+	n.codices.mu.Lock()
+	defer n.codices.mu.Unlock()
+	return pass.writers.ReplacedBy(n.codices.writers)
 }

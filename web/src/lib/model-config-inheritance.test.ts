@@ -1,11 +1,12 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { ModelConfigurationBody, ModelPurposeBody } from "./model-config";
+import type { ModelInheritanceCatalog } from "./model-inheritance-wire";
 import { agentsOverride, buildInheritanceView, catalogLists, followedCategory, larkAgentOverride, purposeLaunch, withPurposeAfter, withUsesAfterCategories } from "./model-config-execution";
 
 const fixture = JSON.parse(readFileSync(new URL("../../../spec/fixtures/model-inheritance/catalogs.json", import.meta.url), "utf8")) as {
   legacy: ModelConfigurationBody;
-  inheritance: ModelConfigurationBody;
+  inheritance: ModelConfigurationBody & Required<Pick<ModelInheritanceCatalog, "layout_version" | "overrides_revision" | "counts">>;
   detail: ModelPurposeBody;
 };
 

@@ -791,6 +791,7 @@ go server/internal/hub/push/app core
 go server/internal/hub/push/rules core
 go server/internal/hub/pushburst core
 go server/internal/hub/reviewshares core
+go server/internal/hub/reviewshares/reviewsections core
 go server/internal/hub/reviewshares/reviewtest core
 go server/internal/hub/rewind core
 go server/internal/hub/routeowner core

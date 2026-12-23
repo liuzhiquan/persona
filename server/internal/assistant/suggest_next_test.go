@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/suggestnext"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -291,7 +292,7 @@ func TestSuggestionRisky(t *testing.T) {
 		{"The token is a8f3k29dk3l2m4n5b6v7c8x9z0q1", true},
 	} {
 		sess := proto.Session{Suggestion: c.text}
-		decorateSuggestion(&sess, nil)
+		suggestnext.Decorate(&sess, nil, func(t string) bool { return risky(t) })
 		if sess.SuggestionRisky != c.risky {
 			t.Errorf("%q: risky=%v, want %v", c.text, sess.SuggestionRisky, c.risky)
 		}
@@ -398,7 +399,7 @@ func TestReportedNextStepRemainsOptionalWhenChatOpensLater(t *testing.T) {
 	if got.Suggestion != step || !got.SuggestionRisky || len(st.suggestAsked()) != 0 || len(st.f.sentToAgents()) != 0 {
 		t.Fatalf("late opener got %q, risky=%v", got.Suggestion, got.SuggestionRisky)
 	}
-	if got := st.s.hubSuggestions("another-machine"); len(got) != 0 {
+	if got := st.s.suggestNext().Suggestions("another-machine"); len(got) != 0 {
 		t.Fatalf("another machine got %v", got)
 	}
 	st.s.UserSpoke(t.Context(), SessionRef{MachineID: "mac", SessionID: sess.SessionID})
@@ -462,19 +463,19 @@ func TestOwnerReplyCancelsPendingReportSuggestion(t *testing.T) {
 	}})
 	sess := codexSession()
 	sess.Status = proto.StatusDone
-	st.s.suggestTurnEnded("mac", sess)
+	st.s.suggestNext().TurnEnded("mac", sess)
 	select {
 	case <-reading:
 	case <-time.After(5 * time.Second):
 		close(release)
 		t.Fatal("report read did not start")
 	}
-	st.s.suggestDrop("mac", sess.SessionID)
+	st.s.suggestNext().Drop("mac", sess.SessionID)
 	close(release)
 	if got := st.waitDone(t); got != "" {
 		t.Fatalf("late report published %q", got)
 	}
-	if len(st.s.hubSuggestions("mac")) != 0 || len(st.f.sentToAgents()) != 0 {
+	if len(st.s.suggestNext().Suggestions("mac")) != 0 || len(st.f.sentToAgents()) != 0 {
 		t.Fatal("an expired suggestion was offered or sent")
 	}
 }

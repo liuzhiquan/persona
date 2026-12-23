@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { resolveComposerLayout, type ComposerEntry } from "../views/chat/composer-layout/resolve";
+import { normalizeComposerSlot, resolveComposerLayout, type ComposerEntry } from "../views/chat/composer-layout/resolve";
 import {
   CONVERSATION_HEADER_REGION, isHeaderPlacementID, projectConversationHeaderPlacements, resolveConversationHeaderPlacements,
 } from "../views/chat/conversation-header-placements";
@@ -16,13 +16,19 @@ import { projectUIPlacements, type UIPlacementFormFactor } from "./ui-placements
 import {
   uIPlacementManagerID, uIPlacementRegionID, uIPlacementRevision, uIPlacementScope,
   type UIPlacementBucket, type UIPlacementEntry, type UIPlacementEntryChoices, type UIPlacementEntryVariantID, type UIPlacementID,
-  type UIPlacementScope, type UIPlacementSlotID, type UIPlacementVisibility,
+  type UIPlacementRegionID, type UIPlacementScope, type UIPlacementSlotID, type UIPlacementVisibility,
 } from "./ui-placements-wire";
 
 const fixture: {
   web: {
     scopes: UIPlacementScope[];
     slots: UIPlacementSlotID[];
+    composer_slots: {
+      capability: string;
+      query: string;
+      slots: UIPlacementSlotID[];
+      defaults: { region_id: UIPlacementRegionID; id: UIPlacementID; slot: UIPlacementSlotID }[];
+    };
     choices: { id: UIPlacementID; variants: UIPlacementEntryVariantID[] }[];
     entry_choices: Required<Pick<UIPlacementEntryChoices, "region_id" | "id" | "variants" | "visibilities">>[];
     overflow: string[];
@@ -175,14 +181,44 @@ describe.each(fixture.web.scopes)("%s Composer behavior", (scope) => {
     for (const { visibility } of fixture.mixed.steps) {
       const entries = fixture.web.choices.map(({ id, variants }) => ({ id, slot, visibility, variant: variants.at(-1) }));
       const source = snapshot(baseline, [{ scope, region_id: actions, entries, order: statusOrder }]);
-      const ordered = fixture.mixed.after.map((key) => entries.find(({ id }) => id === key)!);
-      const saved = negotiated(source, scope, ordered.map((item) => ({ ...webEntry(item.id), ...item })));
+      const ordered = fixture.mixed.after.map((key) => {
+        const match = entries.find(({ id }) => id === key)!;
+        return { ...match, slot: normalizeComposerSlot(match.id, match.slot) };
+      });
+      const saved = negotiated(source, scope, fixture.mixed.after.map((key) => {
+        const match = entries.find(({ id }) => id === key)!;
+        return { ...webEntry(match.id), ...match };
+      }));
       const plan = resolveComposerLayout(saved, factor);
       const groups = { "in-composer": plan.inComposer, "bottom-bar": plan.bottomBar, more: plan.overflow, hidden: plan.hidden };
       for (const [group, items] of Object.entries(groups)) {
         const managed = items.filter((item) => entries.some(({ id }) => id === item.id));
         expect(managed).toEqual(group === (visibility === "pinned" ? slot : visibility) ? ordered : []);
       }
+    }
+  });
+
+  it("maps every web.composer_slots default across in-composer-left, in-composer-right and bottom-bar", () => {
+    const trailingRegion = uIPlacementRegionID("core/composer.trailing-actions");
+    const actionDefaults = fixture.web.composer_slots.defaults.filter((d) => d.region_id === actions);
+    const trailingDefaults = fixture.web.composer_slots.defaults.filter((d) => d.region_id === trailingRegion);
+    const actionEntries = actionDefaults.map((d) => ({ ...webEntry(d.id), slot: d.slot }));
+    const trailingEntries = trailingDefaults.map((d) => ({ ...webEntry(d.id), slot: d.slot }));
+    const source = snapshot([
+      { scope: globalScope, region_id: actions, entries: actionEntries },
+      { scope: globalScope, region_id: trailingRegion, entries: trailingEntries },
+    ]);
+    source.effective = [
+      { scope, region_id: actions, entries: actionEntries },
+      { scope, region_id: trailingRegion, entries: trailingEntries },
+    ];
+    const plan = resolveComposerLayout(source, factor);
+    const actualSlot = new Map<string, string>();
+    for (const entry of [...plan.inComposerLeft, ...plan.inComposerRight, ...plan.bottomBar]) {
+      actualSlot.set(entry.id, entry.slot);
+    }
+    for (const item of fixture.web.composer_slots.defaults) {
+      expect(actualSlot.get(item.id)).toBe(item.slot);
     }
   });
 
@@ -198,7 +234,10 @@ describe.each(fixture.web.scopes)("%s Composer behavior", (scope) => {
       const saved = negotiated(source, scope, [{ ...webEntry(entry.id), ...current }]);
       const plan = resolveComposerLayout(saved, factor);
       expect(original.visibility["core/composer.status-source"]).toBe(legacy);
-      expect([...plan.inComposer, ...plan.overflow, ...plan.hidden]).toContainEqual(current);
+      expect([...plan.inComposer, ...plan.overflow, ...plan.hidden]).toContainEqual({
+        ...current,
+        slot: normalizeComposerSlot(current.id, current.slot),
+      });
     }
   });
 });

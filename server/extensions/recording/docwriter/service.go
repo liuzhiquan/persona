@@ -3,6 +3,7 @@ package docwriter
 import (
 	"context"
 	"encoding/json"
+	"sync"
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/kbdoc"
@@ -17,6 +18,10 @@ type Service struct {
 	now         func() time.Time
 	zone        *time.Location
 	casAttempts int
+	// seen remembers recording ids this service read successfully. A later
+	// not-found for a seen id is a deletion (tombstone), not an upload that
+	// never existed.
+	seen sync.Map
 }
 
 // Option configures a Service.

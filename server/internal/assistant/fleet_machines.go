@@ -4,8 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/kernel/assembly"
 	"github.com/nwverse/persona/server/internal/assistant/logicalhistory"
+	"github.com/nwverse/persona/server/internal/assistant/readiness"
 	"github.com/nwverse/persona/server/internal/assistant/sessionauth"
 	"github.com/nwverse/persona/server/internal/devices"
 	"github.com/nwverse/persona/server/internal/devicewire"
@@ -85,6 +88,66 @@ func (s *Service) machineName(id string) string {
 		return m.Name
 	}
 	return id
+}
+
+func (s *Service) readiness() *readiness.Component {
+	if c := s.readinessComponent.Load(); c != nil {
+		return c
+	}
+	s.readinessComponent.CompareAndSwap(nil, assembly.NewReadiness(s, s, assembly.ReadinessPorts{
+		HistoryTimeout:  func() time.Duration { return historyTimeout },
+		LatestTurnError: func(sess proto.Session) (string, string) { return latestTurnError(sess) },
+		MainChat: func(ctx context.Context) (string, string, bool) {
+			v := s.settings(ctx)
+			return v.MachineID, v.Main, len(v.Former) > 0
+		},
+		MainLauncherNow:         s.mainLauncherNow,
+		MainSession:             s.readinessMain,
+		Models:                  s.models,
+		NodeAnnounced:           s.nodeAnnounced,
+		PendingAssistantMachine: s.pendingAssistantMachine,
+		SendModel:               s.sendModel,
+		SessionTurnErrorCode:    func(sess proto.Session) string { return sessionTurnErrorCode(sess) },
+		TurnErrorCode:           func(text string) string { return turnErrorCode(text) },
+	}))
+	return s.readinessComponent.Load()
+}
+
+func (s *Service) nodeAnnounced(machine, capability string) bool {
+	nodes, ok := s.logicalHistory().PhysicalDevices().(nodeAnnouncer)
+	return ok && nodes.NodeAnnounced(machine, capability)
+}
+
+// readinessMain is the main conversation as its machine lists it: decorated with its turn error read off its
+// last words and an upstream-outage mark.
+func (s *Service) readinessMain(ctx context.Context, machine, main string) (proto.Session, bool) {
+	if main == "" {
+		return proto.Session{}, false
+	}
+	var list []proto.Session
+	if s.fleetOn() {
+		if m, ok := s.fleetMachine(machine); ok {
+			if sess, found := s.nodeSession(m.ID, main); found && m.isAssistant(sess) {
+				// Readiness needs one headless conversation, not a decorated
+				// and serialized copy of every coding session on the machine.
+				list = s.decorateInventory(m.ID, []proto.Session{sess}, false)
+			}
+		}
+	}
+	if list == nil {
+		list, _ = s.sessions(ctx, machine)
+	}
+	for _, sess := range list {
+		if sess.SessionID == main {
+			if text, kind := turnError(sess); text != "" && sess.TurnError == "" {
+				sess.TurnError, sess.TurnErrorKind = text, kind
+			}
+			sess.TurnErrorCode = sessionTurnErrorCode(sess)
+			putUpstreamTurn(&sess, s.upstreamMarks(machine))
+			return sess, true
+		}
+	}
+	return proto.Session{}, false
 }
 
 // nodeCall calls a machine's node directly (the devices).

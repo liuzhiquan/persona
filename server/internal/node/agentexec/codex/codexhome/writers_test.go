@@ -144,6 +144,9 @@ func TestWriterScanRoutineRescanKeepsCompleteSnapshot(t *testing.T) {
 	if !ok || !failed.Incomplete(4, nil) || !failed.Incomplete(5, nil) {
 		t.Fatal("failed scan lost its fence during the next rescan")
 	}
+	if !complete.ReplacedBy(next) || complete.ReplacedBy(failed) {
+		t.Fatal("only a complete snapshot transition is retryable")
+	}
 	// Re-enabling discovery owes a fresh sample, also across a rescan in flight.
 	var cfg proto.CodexConfig
 	off, on := false, true

@@ -1873,6 +1873,7 @@ func (s *Service) todoRoutes() {
 		if fullRole(r) {
 			s.decorateTodoCategory(ctx, &resTodo)
 		}
+		resTodo = s.writtenTodo(r, resTodo)
 		reply := s.todoWriteReply(ctx, id, observation, &resTodo)
 		reply.StillRunning = stillRunning.stillRunning()
 		apierr.WriteJSON(w, reply)

@@ -75,15 +75,26 @@ func ScanOpenRollouts(pids []int, windowsScan func() (map[int][]string, bool)) (
 			}
 		}
 	}
-	return out, lsofBatchComplete(err, stderr.Bytes(), seen, ids, processAlive)
+	exitCode := 0
+	if err != nil {
+		exitCode = -1
+		var ee *exec.ExitError
+		if errors.As(err, &ee) {
+			exitCode = ee.ExitCode()
+		}
+	}
+	return out, lsofBatchComplete(ctx.Err(), exitCode, stderr.Bytes(), seen, ids, processAlive)
 }
 
 // lsofBatchComplete keeps a batch complete when its only failure is a PID that
 // exited between process discovery and lsof. A live PID omitted from lsof, or
 // any diagnostic output, remains an unknown writer state.
-func lsofBatchComplete(err error, stderr []byte, seen map[int]bool, ids []string, alive func(int) bool) bool {
-	if err == nil {
-		return true
+func lsofBatchComplete(ctxErr error, exitCode int, stderr []byte, seen map[int]bool, ids []string, alive func(int) bool) bool {
+	if ctxErr != nil || exitCode == 0 {
+		return ctxErr == nil
+	}
+	if exitCode != 1 {
+		return false
 	}
 	if len(stderr) > 0 {
 		return false

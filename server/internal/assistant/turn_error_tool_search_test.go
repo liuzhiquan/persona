@@ -59,8 +59,7 @@ func TestReadinessHostNodeAnnounced(t *testing.T) {
 		{"devices that cannot say", struct{ Devices }{}, false},
 		{"no devices", nil, false},
 	} {
-		h := readinessHost{s: &Service{devs: tc.devs}}
-		if got := h.NodeAnnounced("mac", nodeproto.AssistantToolSearchFallback); got != tc.want {
+		if got := (&Service{devs: tc.devs}).nodeAnnounced("mac", nodeproto.AssistantToolSearchFallback); got != tc.want {
 			t.Errorf("%s: NodeAnnounced = %v, want %v", tc.name, got, tc.want)
 		}
 	}

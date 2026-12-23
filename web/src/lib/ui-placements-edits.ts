@@ -1,6 +1,7 @@
+import { ApiError, HubTimeoutError, isNetworkFailure } from "./api";
 import { acceptedPlacementOrder, scopeLayers } from "./ui-placements-projection";
 import { effectiveUIPlacements } from "./ui-placements-effective";
-import type { PublicPlacements } from "./ui-placements-client";
+import type { PublicPlacementPatchResult, PublicPlacementReadOnlyReason, PublicPlacements } from "./ui-placements-client";
 import {
   UIPLACEMENT_VISIBILITIES,
   uIPlacementPresetID,
@@ -35,6 +36,61 @@ export function scopePlacementEdit(edit: UIPlacementEdit, scope: UIPlacementScop
   }
   if (edit.op === "undo_grouped_adoption") return edit;
   return { ...edit, target: { ...edit.target, scope: edit.target.scope ?? scope } };
+}
+
+type PatchConflictReason = Extract<PublicPlacementPatchResult, { status: "conflict" }>["reason"];
+
+export function patchConflict(error: unknown): PatchConflictReason | undefined {
+  if (error instanceof ApiError) {
+    switch (error.code) {
+      case "revision_conflict":
+      case "recommendation_conflict":
+      case "anchor_unavailable":
+        return error.code;
+    }
+    if (error.status === 409) return "conflict";
+    if (error.status >= 500) return "outcome_unknown";
+  }
+  if (error instanceof HubTimeoutError || isNetworkFailure(error)) return "outcome_unknown";
+}
+
+export async function resolveConflict(
+  initial: Extract<PublicPlacementPatchResult, { status: "conflict" }>,
+  base: PublicPlacements,
+  scoped: readonly UIPlacementOp[],
+  presetId: UIPlacementPresetID | undefined,
+  isCurrent: () => boolean,
+  getReadOnly: () => PublicPlacementReadOnlyReason | undefined,
+  readLatest: () => Promise<PublicPlacements | undefined>,
+  readOnlyFromError: (error: unknown) => PublicPlacementReadOnlyReason | undefined,
+  resend: (revision: UIPlacementRevision) => Promise<PublicPlacementPatchResult>,
+): Promise<PublicPlacementPatchResult> {
+  let result: PublicPlacementPatchResult = initial;
+  for (let replays = 0; result.status === "conflict"; replays++) {
+    let latest: PublicPlacements | undefined;
+    try {
+      latest = await readLatest();
+    } catch (refreshError) {
+      if (!isCurrent()) return { status: "read_only", reason: "owner_changed" };
+      const ro = readOnlyFromError(refreshError);
+      if (ro) return { status: "read_only", reason: ro };
+      return { ...result, refreshError };
+    }
+    if (!isCurrent()) return { status: "read_only", reason: "owner_changed" };
+    const ro = getReadOnly();
+    if (ro || !latest) return { status: "read_only", reason: ro ?? "not_ready" };
+    if (
+      replays > 0 ||
+      Boolean(presetId) ||
+      result.reason === "outcome_unknown" ||
+      result.reason === "recommendation_conflict" ||
+      !canReplayPlacementEdits(base, latest, scoped)
+    ) {
+      return { ...result, latest };
+    }
+    result = await resend(latest.layout.revision);
+  }
+  return result;
 }
 
 /** Return the server-protected single-step undo edit when the current revision carries a matching marker. */

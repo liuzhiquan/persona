@@ -1989,6 +1989,9 @@ func TestVisitorCodexSpaceToolsExemption(t *testing.T) {
 			}
 			t.Setenv("TMPDIR", subTmp)
 			t.Setenv("CODEX_HOME", codexHome)
+			// The Codex home is under the test's temporary directory, which the node refuses as a Codex home unless
+			// told (codexTemporaryHome), as the plan start tests do.
+			t.Setenv("PERSONA_NODE_E2E_ALLOW_TEMP_CODEX_HOMES", "1")
 			exe, err := os.Executable()
 			if err != nil {
 				t.Fatal(err)

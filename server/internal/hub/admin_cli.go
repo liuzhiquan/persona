@@ -52,10 +52,6 @@ func adminAccessCommand(ctx context.Context, dir string, args []string, stdout, 
 	return httpauth.AdminAccessCommand(ctx, dir, args, stdout, stderr, adminCLIDeps())
 }
 
-func adminSetupCode(ctx context.Context, dir string, stdout io.Writer) error {
-	return httpauth.AdminSetupCode(ctx, dir, stdout, adminCLIDeps())
-}
-
 func adminResetPassword(ctx context.Context, dir string, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	return httpauth.AdminResetPassword(ctx, dir, args, stdin, stdout, stderr, adminCLIDeps())
 }

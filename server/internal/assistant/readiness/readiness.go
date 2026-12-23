@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistant/requestrole"
 	"github.com/nwverse/persona/server/internal/assistant/startfailure"
 	"github.com/nwverse/persona/server/internal/assistant/usagelimit"
@@ -306,8 +307,12 @@ func (c *Component) clearStart(ctx context.Context, st readinessStart) {
 
 // ---- the routes ----
 
-func (c *Component) Routes() {
-	c.host.Handle("GET /api/v1/assistant/readiness", func(w http.ResponseWriter, r *http.Request) {
+func (c *Component) Routes() { c.RoutesOn(c.host) }
+
+// RoutesOn registers the readiness routes through r. Production supplies the kernel-backed route port; component
+// tests supply their fake Host.
+func (c *Component) RoutesOn(r platform.Routes) {
+	r.Handle("GET /api/v1/assistant/readiness", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query().Get("probe")
 		// A probe spends tokens: only a full device starts one (the hub relays this route for full devices alone).
 		probe := (q == "1" || q == "true") && requestrole.Full(r)

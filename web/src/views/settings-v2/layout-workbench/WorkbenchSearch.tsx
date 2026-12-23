@@ -46,6 +46,15 @@ const ENTRY_ALIASES: Readonly<Record<string, string>> = {
   "core/composer.model": "模型 切换模型 llm model ai claude codex gemini モデル", // i18n-ignore
   "core/composer.plan-mode": "计划 规划 方案 plan planning プラン", // i18n-ignore
   "module/voice/dictation": "语音 听写 麦克风 说话 voice dictation mic microphone speech 音声 マイク", // i18n-ignore
+  "module/voice/call": "语音 通话 打电话 实时语音 voice call live talk 音声通話 電話", // i18n-ignore
+  "module/recording/online-meetings": "会议 在线会议 录音 纪要 meeting online recording オンライン会議 録音", // i18n-ignore
+  "module/health/starter-prompts": "健康 引导 提示词 health starter prompts ヘルス", // i18n-ignore
+  "module/health/starter-retry": "健康 重试 health retry ヘルス", // i18n-ignore
+  "core/composer.reference-workspace": "引用 工作区 reference workspace ワークスペース", // i18n-ignore
+  "core/composer.reference-repository": "引用 仓库 代码库 reference repository git リポジトリ", // i18n-ignore
+  "core/composer.reference-role": "引用 角色 reference role ロール", // i18n-ignore
+  "core/composer.reference-direction": "引用 方向 reference direction ディレクション", // i18n-ignore
+  "core/files.touched-only": "改动 变更 文件 touched modified changed files 変更ファイル", // i18n-ignore
   "core/conversation.tasks": "任务 待办 task tasks todo todos タスク", // i18n-ignore
   "core/conversation.share": "分享 链接 导出 share link 共有", // i18n-ignore
   "core/conversation.compact": "压缩 上下文 总结 compact summarize context 要約 圧縮", // i18n-ignore

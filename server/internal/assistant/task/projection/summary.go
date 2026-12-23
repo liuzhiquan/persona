@@ -59,6 +59,15 @@ func WithoutEffectiveDirections(summary assistantwire.TaskSummary) assistantwire
 	return summary
 }
 
+// KeepShown clears each of parents, the ids by which a task names its parent, unless shown says the reader is shown it.
+func KeepShown(shown func(id string) bool, parents ...*string) {
+	for _, parent := range parents {
+		if *parent != "" && !shown(*parent) {
+			*parent = ""
+		}
+	}
+}
+
 // ShownTo is what a reader of rows, the tasks it may see, gets of each one's summary. The owner's apps get it whole. An
 // extension's token gets it without the direction pair (WithoutEffectiveDirections) and without a parent that is not one
 // of rows, so a subtask it sees never names a task it does not. idOf is a row's task id.

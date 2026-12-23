@@ -179,7 +179,7 @@ type fleetBook struct {
 
 	undelivered heldActs // answers the manager's own Action did not take yet
 
-	live liveState // the Live Activity's content as last told, the counts view's and the trays' (fleetlive_wire.go)
+	live liveState // the Live Activity's content as last told, the counts view's and the trays' (counts_view.go)
 
 	started  sync.Once
 	loops    sync.WaitGroup // expireLoop and the live loop (fleetStart)
@@ -449,7 +449,7 @@ var (
 func (s *Service) supersededCutoffs(opts ...inventoryOption) map[[2]string]time.Time {
 	for _, opt := range opts {
 		if opt.round != nil {
-			return opt.round.cutoffs
+			return opt.round.m
 		}
 	}
 	s.todos.mu.RLock()

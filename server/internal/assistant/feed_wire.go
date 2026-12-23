@@ -3,11 +3,13 @@ package assistant
 import (
 	"context"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/feed"
 	"github.com/nwverse/persona/server/internal/assistant/feedwindow"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
+	taskview "github.com/nwverse/persona/server/internal/assistant/task/projection"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -74,7 +76,20 @@ func (s *Service) shownFeed(ctx context.Context, conversation string, items []Fe
 // extensionFeed is what of a feed's items and of the plans they name an extension's token is shown
 // (feed.ExtensionFeed), the plans as tasks.go keeps them.
 func (s *Service) extensionFeed(ctx context.Context, items []FeedItem, plans map[string]*TaskPlan) ([]FeedItem, map[string]*TaskPlan, func(TaskCard) bool) {
-	return feed.ExtensionFeed(feedOf(s), ctx, items, plans, planScope)
+	return feed.ExtensionFeed(feedOf(s), ctx, items, plans, planScope, planWithParents)
+}
+
+// planWithParents is p with its tasks naming only the parents shown says a reader is shown (feed.ExtensionFeed).
+func planWithParents(p *TaskPlan, shown func(string) bool) *TaskPlan {
+	if p == nil {
+		return nil
+	}
+	cp := *p
+	cp.Tasks = slices.Clone(p.Tasks)
+	for i := range cp.Tasks {
+		taskview.KeepShown(shown, &cp.Tasks[i].PartOf, &cp.Tasks[i].RequestGate, &cp.Tasks[i].Parent)
+	}
+	return &cp
 }
 
 // planScope is what an extension's scope reads of a plan (feed.ExtensionFeed): its tasks' to-dos and directories, in

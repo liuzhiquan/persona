@@ -9,6 +9,7 @@ import { MESSAGE_BACKGROUND_ACTIVITY } from "../../chat/message-process-blocks-p
 import { MORE_GROUP } from "../../SidebarPageList";
 import { getWorkbenchItem, SIDEBAR_PAGE_MANAGEMENT } from "../interface-layout-catalog";
 import {
+  activeDestinationOf,
   EntryDestinationPicker,
   EntryVariantPicker,
   EntryVisibilityPicker,
@@ -200,7 +201,9 @@ export function ControlFloatBar({ controller, effectiveScale }: ControlFloatBarP
     : { left: 12, top: 12, visibility: "hidden" as const };
 
   if (isRichEntry && floatResolvedItem && floatResolvedRegion) {
-    const slotPeers = hasEntrySlots
+    const activeDest = activeDestinationOf(floatResolvedItem);
+    const activeTargetRegion = floatResolvedItem.item.targetRegionId ?? floatResolvedRegion.region.id;
+    const basePeers = hasEntrySlots
       ? floatResolvedRegion.items.filter(
           (row) =>
             !row.item.hostProtected &&
@@ -210,6 +213,18 @@ export function ControlFloatBar({ controller, effectiveScale }: ControlFloatBarP
             (row.visibility !== "pinned" || row.slot === floatResolvedItem.slot),
         )
       : [];
+    const slotPeers = hasEntrySlots
+      ? floatResolvedRegion.items
+          .filter(
+            (row) =>
+              !row.item.hostProtected &&
+              (row.source === "live" || row.source === "adoptable") &&
+              (row.item.targetRegionId ?? floatResolvedRegion.region.id) === activeTargetRegion &&
+              (row.item.id !== "core/composer.open-attachments" || Boolean(row.entryChoices?.slots?.length)) &&
+              row.visibility === floatResolvedItem.visibility &&
+              (row.visibility !== "pinned" || activeDestinationOf(row) === activeDest),
+          )
+      : basePeers;
     const peerIdx = slotPeers.findIndex((row) => row.item.id === floatResolvedItem.item.id);
     const showSlotStep = hasEntrySlots && floatResolvedItem.visibility === "pinned" && slotPeers.length > 1 && peerIdx >= 0;
     return createPortal(

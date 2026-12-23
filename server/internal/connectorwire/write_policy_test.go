@@ -27,6 +27,8 @@ func TestSensitiveWriteName(t *testing.T) {
 		"ex_setPassword", "ex_storeSecret",
 		// A non-credential neighbour of one noun does not hide another credential noun.
 		"ex_doc_key_api_token_set",
+		// The standard split matches s3object, key, set. A digit split would put object before key.
+		"s3ObjectKeySet",
 	}
 	plain := []string{
 		// Reading a token or a key.

@@ -29,10 +29,13 @@ from web_e2e_common import TODO_SIZES as SIZES, call, ok, run_todo_suite, todo_i
 
 HOUR = 48  # px an hour on the axis (views/TodoCalendar.tsx)
 
-# Matches the seeded weather item on either the strict Core domain or the legacy merged one. The web client is
-# capability-gated (#34745): a contract-advertising hub cuts to /tasks/{id}; the default mock and N-1 hubs keep
-# /todos/{id} (the strict pre-handler fallback). Both must be intercepted for the failed-save assertion.
-WEATHER_ITEM_RE = re.compile(r".*/api/v1/(?:tasks|todos)/todo_weather$")
+# Matches the seeded weather item on the strict Core domain, the Personal To-dos module, or the legacy merged one.
+# The web client is capability-gated (#34745): a contract hub writes /tasks/{id} (or the module item route for a
+# personal row); the default mock and N-1 hubs keep /todos/{id}. Every domain prefix must be intercepted for the
+# failed-save assertion, while the explicit old-client N-1 compatibility cases stay in Vitest.
+WEATHER_ITEM_RE = re.compile(
+    r".*/api/v1/(?:tasks|todos|modules/personal-todos/items)/todo_weather$"
+)
 
 
 def todos(hub, token):
@@ -109,23 +112,31 @@ def drag_checks(page, hub, token, size, theme, shot, tag):
         ok(f"{tag}: a swipe that starts on a to-do still scrolls")
         page.evaluate(f"document.querySelector('[data-testid=\"todo-calendar-axis\"] .overflow-y-auto').scrollTop = {12 * HOUR}")
 
-    # a failed save says so and puts it back. Intercept both domain prefixes: the cut client PATCHes /tasks/{id} on a
-    # contract hub and falls back to /todos/{id} only on a provable route absence (the mock answers both here).
+    # a failed save says so and puts it back. Intercept every domain prefix: the cut client PATCHes /tasks/{id}, the
+    # Personal module item route, or /todos/{id} on N-1; the mock answers both old and new here.
     def fail_weather_patch(route):
         if route.request.method == "PATCH" and WEATHER_ITEM_RE.match(route.request.url):
             route.fulfill(status=500, content_type="application/json", body='{"error": "the hub could not save it"}')
         else:
             route.fallback()
-    page.route("**/api/v1/tasks/todo_weather", fail_weather_patch)
-    page.route("**/api/v1/todos/todo_weather", fail_weather_patch)
+    for pattern in (
+        "**/api/v1/tasks/todo_weather",
+        "**/api/v1/todos/todo_weather",
+        "**/api/v1/modules/personal-todos/items/todo_weather",
+    ):
+        page.route(pattern, fail_weather_patch)
     box, col = weather.bounding_box(), column.bounding_box()
     drag(page, cdp, size, (box["x"] + box["width"] / 2, box["y"] + 10), (box["x"] + box["width"] / 2, col["y"] + 17 * HOUR + 10))
     expect(page.get_by_text("没能改期")).to_be_visible()
     shot("drag-failed")
     expect(weather).to_be_visible()
     assert abs(weather.bounding_box()["y"] - (col["y"] + 14.25 * HOUR + 1)) < 3, "back where it was"
-    page.unroute("**/api/v1/tasks/todo_weather")
-    page.unroute("**/api/v1/todos/todo_weather")
+    for pattern in (
+        "**/api/v1/tasks/todo_weather",
+        "**/api/v1/todos/todo_weather",
+        "**/api/v1/modules/personal-todos/items/todo_weather",
+    ):
+        page.unroute(pattern)
     ok(f"{tag}: a failed save says so and the to-do goes back")
 
     if size == "wide":  # Escape (a keyboard's)

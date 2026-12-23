@@ -238,16 +238,27 @@ export function RegionEditorBody({
   const supportsReorder = supportsWorkbenchReorder(region.id);
   const reorderableCount = isOverviewCards
     ? items.length
-    : items.filter((e) => !e.item.hostProtected && (e.source === "live" || e.source === "adoptable")).length;
+    : items.filter(
+        (e) =>
+          !e.item.hostProtected &&
+          (!e.item.targetRegionId || e.item.targetRegionId === region.id) &&
+          (e.source === "live" || e.source === "adoptable"),
+      ).length;
 
   const renderActionRow = (entry: ResolvedWorkbenchItem) => {
     const { item, visibility, source } = entry;
     const isFocused = focusedItemId === item.id;
     const isLive = source === "live";
     const isAdoptable = source === "adoptable";
+    const isFoldedCrossRegion = Boolean(item.targetRegionId && item.targetRegionId !== region.id);
     const isDraggable = isOverviewCards
       ? items.length > 1
-      : supportsReorder && item.id !== MESSAGE_BACKGROUND_ACTIVITY && (isLive || isAdoptable) && canWritePlacements && reorderableCount > 1;
+      : supportsReorder &&
+        !isFoldedCrossRegion &&
+        item.id !== MESSAGE_BACKGROUND_ACTIVITY &&
+        (isLive || isAdoptable) &&
+        canWritePlacements &&
+        reorderableCount > 1;
     const isDragging = dragId === item.id;
     const dropPos = dropTarget?.id === item.id ? dropTarget.pos : undefined;
     const canEditRow = isOverviewCards ? true : canWritePlacements && (isLive || isAdoptable);

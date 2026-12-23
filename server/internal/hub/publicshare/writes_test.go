@@ -27,8 +27,6 @@ func (gateway *writeGateway) CheckPasscode(hash, passcode string) bool {
 
 func (gateway *writeGateway) WakeDigest() { gateway.wakes++ }
 
-func (*writeGateway) SectionLabel(_, key, _, _ string) string { return key }
-
 type failedWrites struct{ Store }
 
 func (failedWrites) RecordReviewUnlock(context.Context, string, string, int, string) error {

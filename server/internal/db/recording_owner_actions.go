@@ -22,6 +22,18 @@ var (
 	ErrRecordingOwnerActionInvalid = errors.New("recording owner action grant is invalid")
 )
 
+// RecordingOwnerActionPurposeHandoff is the only owner-confirmed action the recording runtime can request.
+const RecordingOwnerActionPurposeHandoff = "handoff"
+
+func recordingOwnerActionPurposeAllowed(purpose string) bool {
+	switch purpose {
+	case RecordingOwnerActionPurposeHandoff:
+		return true
+	default:
+		return false
+	}
+}
+
 // RecordingOwnerAction is one issued grant. Generation is the Manager's per-run grant sequence as decimal text; the
 // installation identity is the registry storage key, never a display name.
 type RecordingOwnerAction struct {
@@ -51,6 +63,9 @@ func recordingOwnerActionHash(raw string) string {
 
 // PutOwnerActionGrant stores a newly minted opaque ref's hash. The raw token is never persisted or logged.
 func (d *DB) PutOwnerActionGrant(ctx context.Context, raw string, action RecordingOwnerAction) error {
+	if !recordingOwnerActionPurposeAllowed(action.Purpose) {
+		return errors.New("unsupported recording owner action purpose")
+	}
 	if strings.TrimSpace(raw) == "" || action.RecordingID == "" || action.Purpose == "" ||
 		action.ApproverDevice == "" || action.ExtensionKey == "" || action.Generation == "" || action.ExpiresAt.IsZero() {
 		return errors.New("incomplete recording owner action")
@@ -74,7 +89,7 @@ func (d *DB) PutOwnerActionGrant(ctx context.Context, raw string, action Recordi
 func (d *DB) ConsumeOwnerActionGrant(ctx context.Context, raw, recordingID, purpose, machineID, sessionID,
 	extensionKey, generation string, now time.Time) (RecordingOwnerActionClaim, error) {
 	var claim RecordingOwnerActionClaim
-	if raw == "" {
+	if raw == "" || !recordingOwnerActionPurposeAllowed(purpose) {
 		return claim, ErrRecordingOwnerActionInvalid
 	}
 	err := d.Transaction(ctx, func(tx pgx.Tx) error {

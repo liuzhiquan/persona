@@ -20,11 +20,10 @@ import (
 // extension process in a trusted forwarding header and its SHA-256 hash is stored.
 
 const (
-	recordingOwnerActionTTL     = 5 * time.Minute
-	recordingHandoffPathSuffix  = "/handoff"
-	recordingHandoffBodyMost    = 64 << 10
-	recordingOwnerActionPurpose = "handoff"
-	recordingOwnerActionHeader  = "X-Persona-Recording-Owner-Action"
+	recordingOwnerActionTTL    = 5 * time.Minute
+	recordingHandoffPathSuffix = "/handoff"
+	recordingHandoffBodyMost   = 64 << 10
+	recordingOwnerActionHeader = "X-Persona-Recording-Owner-Action"
 )
 
 type recordingHandoffBody struct {
@@ -106,7 +105,7 @@ func (h *Manager) issueRecordingHandoffRef(r *http.Request, hp *hubExtension) *h
 	}
 	ref := hex.EncodeToString(nonce[:])
 	err = store.PutOwnerActionGrant(r.Context(), ref, db.RecordingOwnerAction{
-		RecordingID: recordingID, Purpose: recordingOwnerActionPurpose,
+		RecordingID: recordingID, Purpose: db.RecordingOwnerActionPurposeHandoff,
 		MachineID: in.MachineID, SessionID: in.SessionID, ApproverDevice: principal.ID,
 		ExtensionKey: extKey, Generation: generation, ExpiresAt: time.Now().UTC().Add(recordingOwnerActionTTL),
 	})

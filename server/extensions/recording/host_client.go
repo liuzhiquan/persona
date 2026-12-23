@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/ext"
@@ -14,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/extensions/recording/capturelive"
 	"github.com/nwverse/persona/server/extensions/recording/docwriter"
 	"github.com/nwverse/persona/server/extensions/recording/kbport"
+	"github.com/nwverse/persona/server/extensions/recording/livealgo"
 	"github.com/nwverse/persona/server/extensions/recording/meetingroom"
 	"github.com/nwverse/persona/server/extensions/recording/sessionport"
 	"github.com/nwverse/persona/server/extensions/recording/summarywriter"
@@ -35,16 +37,63 @@ var errHostCapability = errors.New("recording host capability is unavailable")
 // runtimeApp is the fully initialized dependency graph. The HTTP gateway does
 // not publish its handler until this value is complete.
 type runtimeApp struct {
-	kb         *kbport.Client
-	sessions   *sessionport.Client
-	audio      *audioport.Client
-	transcribe *transcribeport.Client
-	docs       recordingDocs
-	summaries  *summarywriter.Service
-	rooms      *meetingroom.Service
-	capture    *capturelive.Service
-	background *backgroundRunner
-	api        http.Handler
+	kb             *kbport.Client
+	sessions       *sessionport.Client
+	audio          *audioport.Client
+	transcribe     *transcribeport.Client
+	docs           recordingDocs
+	summaries      *summarywriter.Service
+	rooms          *meetingroom.Service
+	capture        *capturelive.Service
+	background     *backgroundRunner
+	hub            *ext.Hub
+	apiBroadcast   func(context.Context, string, any) error
+	finalKick      func(context.Context, string)
+	policySnapshot func(context.Context, string) (sessionport.PolicySnapshot, error)
+	phoneMu        sync.Mutex
+	phones         map[string]*phoneAudioSocket
+	phoneLockMu    sync.Mutex
+	phoneLocks     map[string]*phoneIDLock
+	api            http.Handler
+}
+
+// phoneIDLock is a reference-counted per-recording mutex serializing phone
+// audio writes with stop-driven closure.
+type phoneIDLock struct {
+	mu   sync.Mutex
+	refs int
+}
+
+func (a *runtimeApp) lockPhoneID(id string) func() {
+	a.phoneLockMu.Lock()
+	if a.phoneLocks == nil {
+		a.phoneLocks = map[string]*phoneIDLock{}
+	}
+	l := a.phoneLocks[id]
+	if l == nil {
+		l = &phoneIDLock{}
+		a.phoneLocks[id] = l
+	}
+	l.refs++
+	a.phoneLockMu.Unlock()
+	l.mu.Lock()
+	return func() {
+		l.mu.Unlock()
+		a.phoneLockMu.Lock()
+		l.refs--
+		if l.refs == 0 {
+			delete(a.phoneLocks, id)
+		}
+		a.phoneLockMu.Unlock()
+	}
+}
+
+// kickFinal wakes the final-pass coordinator for id (set by C5c2 PR C). The
+// hook is optional so media routes can run in isolation.
+func (a *runtimeApp) kickFinal(ctx context.Context, id string) {
+	if a != nil && a.finalKick != nil {
+		a.finalKick(ctx, id)
+	}
 }
 
 func newRuntimeApp(hub *ext.Hub, token string) (*runtimeApp, error) {
@@ -84,7 +133,11 @@ func newRuntimeApp(hub *ext.Hub, token string) (*runtimeApp, error) {
 
 	app := &runtimeApp{
 		kb: kb, sessions: sessions, audio: audio, transcribe: transcribe,
-		docs: docs, summaries: summaries, rooms: rooms,
+		docs: docs, summaries: summaries, rooms: rooms, hub: hub,
+		apiBroadcast: func(ctx context.Context, event string, payload any) error {
+			return hub.APIBroadcast(ctx, event, payload)
+		},
+		policySnapshot: sessions.PolicySnapshot,
 	}
 	capture, err := capturelive.New(
 		capturelive.WithToken(token),
@@ -93,6 +146,20 @@ func newRuntimeApp(hub *ext.Hub, token string) (*runtimeApp, error) {
 		capturelive.WithDocWriter(docs),
 		capturelive.WithOwnerAskedHandler(docs.MarkCaptureOwnerAsked),
 		capturelive.WithLiveEventSink(publishFeedEvent(hub)),
+		capturelive.WithHubSegments(func(ctx context.Context, id string) ([]livealgo.TranscriptSegment, error) {
+			h, err := docs.ReadHubTranscript(ctx, id)
+			if err != nil {
+				return nil, err
+			}
+			out := make([]livealgo.TranscriptSegment, 0, len(h.Segments))
+			for _, sg := range h.Segments {
+				out = append(out, livealgo.TranscriptSegment{
+					Start: sg.Start, End: sg.End, Text: sg.Text, N: sg.N, Source: sg.Source,
+					Echo: sg.Echo, Speaker: livealgo.SpeakerID(sg.Speaker), SpeakerUnsure: sg.SpeakerUnsure,
+				})
+			}
+			return out, nil
+		}),
 	)
 	if err != nil {
 		return nil, err
@@ -251,4 +318,24 @@ func publishFeedEvent(hub *ext.Hub) func(string, capturelive.FeedEvent) {
 		defer cancel()
 		_ = hub.APIBroadcast(ctx, "meeting_live", feedAPIEvent{RecordingID: id, FeedEvent: ev})
 	}
+}
+
+// publishLiveEvent announces that recording id's live-view parts changed with
+// their current revisions. It runs after the durable write it describes.
+func (a *runtimeApp) publishLiveEvent(id string, changed []string, revs map[string]int64) {
+	if a == nil || len(changed) == 0 {
+		return
+	}
+	broadcast := a.apiBroadcast
+	if broadcast == nil && a.hub != nil {
+		broadcast = a.hub.APIBroadcast
+	}
+	if broadcast == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), hostEventWait)
+	defer cancel()
+	_ = broadcast(ctx, "meeting_live", liveAPIEvent{
+		RecordingID: id, Changed: changed, Revs: revs,
+	})
 }

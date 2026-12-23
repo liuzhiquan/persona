@@ -2,7 +2,9 @@ package kbport
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -114,5 +116,86 @@ func TestAuxReadDecodesBytesAndCAS(t *testing.T) {
 	}
 	if !found || string(data) != "hello" || sha != "abc" {
 		t.Fatalf("AuxRead = found %v data %q sha %q", found, data, sha)
+	}
+}
+
+func TestCommitWithAuxSendsFlattenedEnvelope(t *testing.T) {
+	var got map[string]json.RawMessage
+	client, _ := newTestBridge(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != pathCommit {
+			writeBridgeError(w, http.StatusNotFound, "unexpected_path", r.URL.Path)
+			return
+		}
+		raw, _ := io.ReadAll(r.Body)
+		if err := json.Unmarshal(raw, &got); err != nil {
+			writeBridgeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"domain_id":"rec-1","revision":2}`))
+	}))
+	receipt, err := client.CommitWithAux(context.Background(), kbdoc.Commit{
+		DomainID: "rec-1", BaseRevision: 1,
+		Docs: []kbdoc.DocPart{{Kind: kbdoc.DocMeeting, Content: []byte("{}"), Revision: 0}},
+	}, []AuxChange{{
+		Kind: AuxKindSpeakerTurns, Mode: AuxModeReplace, ExpectedDigest: "", Bytes: []byte("{}\n"),
+	}})
+	if err != nil || receipt.Revision != 2 {
+		t.Fatalf("CommitWithAux = %+v, %v", receipt, err)
+	}
+	if _, ok := got["domain_id"]; !ok {
+		t.Fatalf("commit fields were not flattened: %v", got)
+	}
+	var aux []struct {
+		Kind           string `json:"kind"`
+		Mode           string `json:"mode"`
+		ExpectedDigest string `json:"expected_digest"`
+		Bytes          []byte `json:"bytes"`
+	}
+	if err := json.Unmarshal(got["aux"], &aux); err != nil || len(aux) != 1 ||
+		aux[0].Kind != AuxKindSpeakerTurns || aux[0].Mode != AuxModeReplace || string(aux[0].Bytes) != "{}\n" {
+		t.Fatalf("aux payload = %s (%v)", got["aux"], err)
+	}
+	// Empty aux takes the ordinary commit path with no aux field.
+	got = nil
+	if _, err := client.CommitWithAux(context.Background(), kbdoc.Commit{
+		DomainID: "rec-1", BaseRevision: 1,
+		Docs: []kbdoc.DocPart{{Kind: kbdoc.DocMeeting, Content: []byte("{}"), Revision: 0}},
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := got["aux"]; ok {
+		t.Fatalf("empty aux sent an aux field: %v", got)
+	}
+}
+
+func TestDeletedClassificationDistinguishesTombstone(t *testing.T) {
+	cases := []struct {
+		name   string
+		status int
+		body   string
+		want   bool
+	}{
+		{"gone status", 410, `{"error":"deleted","message":"record was removed"}`, true},
+		{"deleted code", 404, `{"error":"deleted","message":"gone"}`, true},
+		{"domain deleted message", 404, `{"error":"not_found","message":"domain was deleted"}`, true},
+		{"ordinary missing", 404, `{"error":"not_found","message":"recording document was not found"}`, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			client, _ := newTestBridge(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			_, err := client.ReadSnapshot(context.Background(), "rec-1")
+			ae := AsError(err)
+			if ae == nil {
+				t.Fatalf("error = %v, want *Error", err)
+			}
+			if ae.Deleted() != tc.want {
+				t.Fatalf("Deleted() = %v, want %v (status %d code %q message %q)", ae.Deleted(), tc.want, ae.Status(), ae.Code(), ae.Message())
+			}
+		})
 	}
 }

@@ -68,7 +68,7 @@ func TestDeviceRemovesAComputer(t *testing.T) {
 
 	// Admin route shares the exact same Hub.removeMachine path and removes ren-a.
 	adminMux := http.NewServeMux()
-	h.adminMachineRoutes(adminMux)
+	h.adminCore().RegisterMachineRoutes(adminMux, h.machineRevokeDeps)
 	code, out = call(t, adminMux, "DELETE", "/api/v1/admin/machines/ren-a", h.cfg.Token, "")
 	if code != http.StatusOK || out["ok"] != true {
 		t.Fatalf("DELETE /api/v1/admin/machines/ren-a: %d %v", code, out)

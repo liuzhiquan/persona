@@ -285,6 +285,14 @@ so no two write the same files at once:
 - **index**: the search index ("Search index" below; `.search/`, which only this lane writes). A run reads the files changed since the
   last one and calls no model; its first run on an existing archive reads every file, which is why it does not share a lane.
 
+The archive, topics, organize, titles, minutes and recap lanes share a global heavy-work limit (two runs ordinarily, one while the
+foreground database pool is waiting or full, IO pressure/load is high, or a KB read is recent). A deferred lane stays due and starts at a
+later round, so no scheduled work is dropped; ordinary concurrency returns after a stable quiet window. The index lane uses the same
+signals: its periodic full stat scan is spaced further apart while restricted, a first build waits for a quiet moment, and a running update
+pauses between file batches and index merges while a search is active. Searches take at most two concurrent scan slots, honor their
+caller's cancellation between files, and honor that cancellation while waiting for the index-state lock; an interactive query returns the matches found inside
+its read budget with a partial marker instead of continuing after the caller's deadline. One-time open maintenance also runs from the
+archive lane after the engine is published, so a cold open does not hold the first search behind project and index-file housekeeping.
 Before starting lanes a round only checks, quickly, that the knowledge base is writable and the user's zone readable;
 moving the archive into the user's zone ("Time zones") is the archive lane's first step, so the loop never waits behind a
 lane's writes. The steps' backoffs (a failed source put off, `retryWait`) live with the manager's knowledge base, not the

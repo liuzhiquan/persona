@@ -480,7 +480,7 @@ describe("Phase 12-2/3/6 Web Studio UI integration", () => {
     await flush();
 
     const canvas = host.querySelector<HTMLElement>('[data-testid="uil-canvas"]')!;
-    const inComposerZone = host.querySelector<HTMLElement>('[data-composer-slot="in-composer"]')!;
+    const inComposerZone = host.querySelector<HTMLElement>('[data-composer-slot="in-composer-right"]')!;
     const bottomZone = host.querySelector<HTMLElement>('[data-composer-slot="bottom-bar"]')!;
     const meterWrap = bottomZone.querySelector<HTMLElement>('[data-canvas-draggable="true"][data-composer-drop-item="core/composer.context-meter"]')!;
     const modelWrap = inComposerZone.querySelector<HTMLElement>('[data-canvas-draggable="true"][data-composer-drop-item="core/composer.model"]')!;
@@ -613,7 +613,7 @@ describe("Phase 12-2/3/6 Web Studio UI integration", () => {
 
     // Click ContextMeter on canvas -> ControlFloatBar shows non-drag Move Left / Move Right step buttons.
     const movedMeter = host.querySelector<HTMLElement>(
-      '[data-composer-slot="in-composer"] [data-composer-drop-item="core/composer.context-meter"]',
+      '[data-composer-slot="in-composer-right"] [data-composer-drop-item="core/composer.context-meter"]',
     )!;
     await act(async () => movedMeter.click());
     await flush();
@@ -806,7 +806,7 @@ describe("Phase 12-2/3/6 Web Studio UI integration", () => {
     await flush();
 
     const canvas = host.querySelector<HTMLElement>('[data-testid="uil-canvas"]')!;
-    const inComposerZone = host.querySelector<HTMLElement>('[data-composer-slot="in-composer"]')!;
+    const inComposerZone = host.querySelector<HTMLElement>('[data-composer-slot="in-composer-right"]')!;
     const bottomZone = host.querySelector<HTMLElement>('[data-composer-slot="bottom-bar"]')!;
     const meterWrap = bottomZone.querySelector<HTMLElement>('[data-composer-drop-item="core/composer.context-meter"]')!;
 

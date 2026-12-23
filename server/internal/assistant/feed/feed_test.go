@@ -95,9 +95,10 @@ func TestOpenFeedAddsTheKeptCardsThatStillAsk(t *testing.T) {
 	}
 }
 
-// testPlan is a plan as a caller keeps it, read by planTasks.
+// testPlan is a plan as a caller keeps it, read by planTasks and planParents.
 type testPlan struct {
-	Tasks []struct {
+	PartOf string `json:"part_of,omitempty"`
+	Tasks  []struct {
 		TodoID string `json:"todo_id"`
 		Cwd    string `json:"cwd"`
 	} `json:"tasks"`
@@ -113,6 +114,13 @@ func planTasks(p *testPlan) (todos, dirs []string, ok bool) {
 	return todos, dirs, true
 }
 
+func planParents(p *testPlan, shown func(string) bool) *testPlan {
+	if p == nil || p.PartOf == "" || shown(p.PartOf) {
+		return p
+	}
+	return &testPlan{Tasks: p.Tasks}
+}
+
 func plan(tasks ...[2]string) *testPlan {
 	p := &testPlan{}
 	for _, t := range tasks {
@@ -122,6 +130,29 @@ func plan(tasks ...[2]string) *testPlan {
 		}{t[0], t[1]})
 	}
 	return p
+}
+
+// A plan, and the copy its card keeps, name a parent when the extension is shown it.
+func TestExtensionFeedPlansNameAShownParent(t *testing.T) {
+	h := memoryHost(t)
+	h.hiddenTodos = map[string]bool{"task": false, "open-parent": false, "other-parent": true}
+	at := time.Date(2026, 12, 23, 9, 0, 0, 0, time.UTC)
+	for parent, want := range map[string]string{"open-parent": "open-parent", "other-parent": "", "unjudged": "", "": ""} {
+		p := plan([2]string{"task", "/work"})
+		p.PartOf = parent
+		items := []assistantwire.FeedItem{card("i-plan", feedPlan, "planA", at, map[string]any{"plan": p})}
+		out, plans, _ := ExtensionFeed(New(h), context.Background(), items, map[string]*testPlan{"planA": p}, planTasks, planParents)
+		var body struct{ Plan testPlan }
+		if len(out) != 1 || json.Unmarshal(out[0].Body, &body) != nil || plans["planA"] == nil {
+			t.Fatalf("parent %q: items %v, plans %v", parent, out, plans)
+		}
+		if plans["planA"].PartOf != want || body.Plan.PartOf != want || len(body.Plan.Tasks) != 1 {
+			t.Errorf("parent %q: the plan names %q, its card %q, want %q", parent, plans["planA"].PartOf, body.Plan.PartOf, want)
+		}
+		if p.PartOf != parent {
+			t.Errorf("parent %q: the caller's plan changed to %q", parent, p.PartOf)
+		}
+	}
 }
 
 // An extension's token is shown a feed's items, plans and task cards only for what it may see, failing closed: a
@@ -158,7 +189,7 @@ func TestExtensionFeedFailsClosed(t *testing.T) {
 		"planB": plan([2]string{"hidden", ""}),
 		"planC": plan([2]string{"shown", healthDir}),
 	}
-	out, shownPlans, cardShown := ExtensionFeed(New(h), context.Background(), items, plans, planTasks)
+	out, shownPlans, cardShown := ExtensionFeed(New(h), context.Background(), items, plans, planTasks, planParents)
 	if want := []string{"i-shown", "i-notice", "i-message", "i-plan", "i-view"}; !slices.Equal(ids(out), want) {
 		t.Fatalf("items %v, want %v", ids(out), want)
 	}

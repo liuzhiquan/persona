@@ -205,8 +205,14 @@ func zshrcLauncherSnapshot(devices []assistantwire.Device, seen map[string][]pro
 // ZshrcLaunchersLastSeen answers the persisted snapshot without asking a node, and whether one existed. Sync's state
 // stays empty until a refresh has one, while its persisted shell, rc file and time still describe the last answer.
 func (c *Component) ZshrcLaunchersLastSeen(ctx context.Context, preloaded ...assistantwire.Device) ([]ZshrcLaunchers, bool) {
+	seen, known, _, _ := c.zshrcLaunchersLastSeen(ctx, preloaded...)
+	return seen, known
+}
+
+// zshrcLaunchersLastSeen also returns the inventory and whether it was supplied or read, even if empty.
+func (c *Component) zshrcLaunchersLastSeen(ctx context.Context, preloaded ...assistantwire.Device) ([]ZshrcLaunchers, bool, []assistantwire.Device, bool) {
 	if snapshot, ok := inheritanceSnapshotFrom(ctx); ok {
-		return snapshot.launchers, snapshot.known
+		return snapshot.launchers, snapshot.known, preloaded, len(preloaded) > 0
 	}
 	store := c.host.Store()
 	st := &c.models
@@ -232,7 +238,7 @@ func (c *Component) ZshrcLaunchersLastSeen(ctx context.Context, preloaded ...ass
 		if store := c.host.Store(); store != nil {
 			cached, _ = MemoSetting(ctx, store, LaunchersZshrcKey, &seen)
 		}
-		return zshrcLauncherSnapshot(devices, seen, nil), cached
+		return zshrcLauncherSnapshot(devices, seen, nil), cached, devices, true
 	}
 	if seen == nil && !missHit {
 		seen = map[string][]proto.Launcher{}
@@ -273,7 +279,7 @@ func (c *Component) ZshrcLaunchersLastSeen(ctx context.Context, preloaded ...ass
 		}
 		st.ZshrcMu.Unlock()
 	}
-	return zshrcLauncherSnapshot(devices, seen, states), cached
+	return zshrcLauncherSnapshot(devices, seen, states), cached, devices, true
 }
 
 // RefreshZshrcLaunchers runs one bounded refresh behind the request; its result is visible to a later read.

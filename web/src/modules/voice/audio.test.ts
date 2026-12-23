@@ -447,6 +447,40 @@ describe("BrowserVoiceAudio reply playback", () => {
     expect(player.sources[2].startedAt).toBeCloseTo(1.05, 6);
   });
 
+  it.each(["cushion", "timeout", "end", "next reply"])("cancels every held chunk when interrupted during flush (%s)", async (trigger) => {
+    const audio = owned(new BrowserVoiceAudio(24000));
+    const player = contexts[1];
+    const playing: boolean[] = [];
+    const started = audio.start({
+      ...opts(),
+      onEvent: (e) => {
+        if (e.kind !== "playing") return;
+        playing.push(e.on);
+        // A call listener interrupts as soon as it observes the first speaking state.
+        if (playing.length === 1) audio.clear();
+      },
+    });
+    answer(fakeStream().stream);
+    await started;
+    audio.reply(true);
+    audio.play(pcmChunk(40, 24000, 1000), 24000);
+    audio.play(pcmChunk(trigger === "cushion" ? 60 : 40, 24000, 2000), 24000);
+    if (trigger === "timeout") vi.advanceTimersByTime(REPLY_HOLD_TIMEOUT_MS);
+    if (trigger === "end") audio.reply(false);
+    if (trigger === "next reply") audio.reply(true);
+
+    const active = () => player.sources.filter((s) => !s.stopped).map((s) => Math.round(s.buffer!.data[0] * 32768));
+    expect(active()).toEqual([]);
+    expect(playing).toEqual([true, false]);
+    // clear ended the old reply. Even a short, unframed new chunk must start immediately.
+    audio.play(pcmChunk(20, 24000, 3000), 24000);
+    expect(active()).toEqual([3000]);
+    expect(player.sources.at(-1)!.startedAt).toBeCloseTo(0.05, 6);
+    player.currentTime = 1;
+    vi.advanceTimersByTime(1000);
+    expect(playing).toEqual([true, false, true, false]);
+  });
+
   it("drops held and playing audio immediately on clear during a reply", async () => {
     const { audio, player, events } = await startedAudio();
     // Case 1: clear while holding before first play, followed by reply(false) as the server sends.

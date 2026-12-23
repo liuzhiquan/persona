@@ -1,4 +1,7 @@
-package hub
+// Package reviewsections parses review markdown into stable section anchors and resolves comment labels.
+//
+//persona:layer library
+package reviewsections
 
 import (
 	"fmt"
@@ -276,10 +279,10 @@ func parseReviewMarkdownBlocks(markdown string) []reviewSectionBlock {
 	return out
 }
 
-// reviewSectionLabels parses markdown blocks in the same sequence as
+// Labels parses markdown blocks in the same sequence as
 // web/public-review/markdown.ts (sec-1 .. sec-N) and returns readable
 // plain-text labels keyed by section_key.
-func reviewSectionLabels(markdown string) map[string]string {
+func Labels(markdown string) map[string]string {
 	blocks := parseReviewMarkdownBlocks(markdown)
 	out := make(map[string]string, len(blocks))
 	for _, b := range blocks {
@@ -315,7 +318,15 @@ func resolveCommentSectionLabelFromBlocks(sectionKey, storedLabel, quoteText str
 	return sectionKey
 }
 
-func enrichCommentsSectionLabels(comments []db.ReviewComment, markdown string) []db.ReviewComment {
+// Label resolves one comment's section label from the snapshot markdown.
+func Label(markdown, sectionKey, storedLabel, quoteText string) string {
+	blocks := parseReviewMarkdownBlocks(markdown)
+	return resolveCommentSectionLabelFromBlocks(sectionKey, storedLabel, quoteText, blocks, Labels(markdown))
+}
+
+// Enrich fills every comment's section label from the snapshot markdown, recovering the section from the
+// quoted text when the stored anchor points elsewhere.
+func Enrich(comments []db.ReviewComment, markdown string) []db.ReviewComment {
 	blocks := parseReviewMarkdownBlocks(markdown)
 	labels := make(map[string]string, len(blocks))
 	for _, b := range blocks {

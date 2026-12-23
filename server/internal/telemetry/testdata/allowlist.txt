@@ -138,6 +138,8 @@ persona.hub.requests counter {request} http.route http.response.status_code pers
 persona.message.execution histogram ms
 persona.message.feedback histogram ms
 persona.relay.pulls counter {pull} persona.relay.outcome
+persona.trace.requests.over_limit counter {request}
+persona.trace.spans.dropped counter {span}
 persona.turn.first_token histogram ms
 persona.web.layout_shift histogram 1
 persona.web.timing histogram ms persona.web.measure

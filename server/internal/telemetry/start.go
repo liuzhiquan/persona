@@ -166,7 +166,7 @@ func start(program, version string, block map[string]string, names func() []stri
 			next = relayExporter{next: next, relay: nodeRelay}
 			sampler = sdktrace.ParentBased(sdktrace.NeverSample())
 		}
-		r.spans = sdktrace.NewBatchSpanProcessor(spanExporter{next: next, run: r})
+		r.spans = newSpanQueue(spanExporter{next: next, run: r})
 		tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(r.spans), sdktrace.WithSampler(sampler),
 			sdktrace.WithResource(r.res))
 		otel.SetTracerProvider(tp)

@@ -9,10 +9,12 @@ import { MESSAGE_BACKGROUND_ACTIVITY } from "../../chat/message-process-blocks-p
 import { NAV_CONVERSATION_ROW_DIRECTION_BADGE, SIDEBAR_CONVERSATIONS_REGION } from "../../sidebar-placements";
 import { WORKBENCH_DOMAINS, WORKBENCH_REGIONS, type WorkbenchDomainId } from "../interface-layout-catalog";
 import {
+  COMPOSER_TRAILING_ACTIONS_REGION,
   resolveOverviewWorkbenchRegion,
   resolveWorkbenchRegion,
   type ResolvedWorkbenchRegion,
 } from "../interface-layout-model";
+import type { EntryAvailabilityPredicate } from "./module-gating";
 
 export type FeedFilter = "all" | WorkbenchDomainId | "modified" | "hidden";
 
@@ -43,13 +45,21 @@ function partitionSnapshot({ layout, recommendation, effective }: PublicPlacemen
     partition(choice.region_id).recommendation.indent_choices!.push(choice);
   }
   if (effective) {
-    partition("core/composer.actions");
+    const actionsPart = partition("core/composer.actions");
     partition("core/composer.status-bar");
+    const trailingPart = partition(COMPOSER_TRAILING_ACTIONS_REGION);
+    actionsPart.layout.baseline.push(...trailingPart.layout.baseline);
+    actionsPart.layout.overrides.push(...trailingPart.layout.overrides);
+    actionsPart.recommendation.baseline.push(...trailingPart.recommendation.baseline);
+    actionsPart.recommendation.entry_choices!.push(...(trailingPart.recommendation.entry_choices ?? []));
   }
   return partitions;
 }
 
-export function createWorkbenchProjection(snapshot: PublicPlacements | undefined) {
+export function createWorkbenchProjection(
+  snapshot: PublicPlacements | undefined,
+  isEntryAvailable?: EntryAvailabilityPredicate,
+) {
   const partitions = snapshot && partitionSnapshot(snapshot);
   const cache = new Map<string, readonly ResolvedWorkbenchRegion[]>();
   return (scope: UIPlacementScope, formFactor: UIPlacementFormFactor) => {
@@ -58,7 +68,7 @@ export function createWorkbenchProjection(snapshot: PublicPlacements | undefined
     if (!regions) {
       const sheet = effectiveUIPlacements(snapshot, scope);
       regions = WORKBENCH_REGIONS.map((region) =>
-        resolveWorkbenchRegion(region, partitions?.get(region.id), scope, formFactor, sheet),
+        resolveWorkbenchRegion(region, partitions?.get(region.id), scope, formFactor, sheet, isEntryAvailable),
       );
       cache.set(key, regions);
     }
@@ -67,9 +77,20 @@ export function createWorkbenchProjection(snapshot: PublicPlacements | undefined
 }
 
 export function visibleWorkbenchRegions(regions: readonly ResolvedWorkbenchRegion[]): readonly ResolvedWorkbenchRegion[] {
-  return regions.filter(
-    (resolved) => !(resolved.region.id === COMPOSER_STATUS_BAR_REGION && resolved.items.length === 0),
-  );
+  return regions.filter((resolved) => {
+    if (
+      (resolved.region.id === COMPOSER_STATUS_BAR_REGION || resolved.region.id === COMPOSER_TRAILING_ACTIONS_REGION) &&
+      resolved.items.length === 0
+    ) {
+      return false;
+    }
+    // Hide regions whose catalog entries are all gated off (e.g. disabled/uninstalled modules).
+    const catalogRegion = WORKBENCH_REGIONS.find((r) => r.id === resolved.region.id);
+    if (catalogRegion && catalogRegion.items.length > 0 && resolved.items.length === 0) {
+      return false;
+    }
+    return true;
+  });
 }
 
 export function withNavigationPreferences(
@@ -108,10 +129,11 @@ export function withNavigationPreferences(
     overviewModified: regionsById.get("core/overview.cards-and-sections")?.modified ?? false,
     activeRegion: (regionId: string) => {
       const target = regionsById.get(regionId);
-      if (target && !(target.region.id === COMPOSER_STATUS_BAR_REGION && target.items.length === 0)) {
+      const isVisible = target && visibleRegions.some((r) => r.region.id === target.region.id);
+      if (isVisible) {
         return target;
       }
-      if (regionId === COMPOSER_STATUS_BAR_REGION) {
+      if (regionId === COMPOSER_STATUS_BAR_REGION || regionId === COMPOSER_TRAILING_ACTIONS_REGION) {
         return regionsById.get(COMPOSER_ACTIONS_REGION) ?? visibleRegions[0] ?? resolvedRegions[0]!;
       }
       return visibleRegions[0] ?? resolvedRegions[0]!;
@@ -141,6 +163,8 @@ export function reorderableOrderOf(resolved: ResolvedWorkbenchRegion) {
   const adoptable: UIPlacementID[] = [];
   for (const entry of resolved.items) {
     if (entry.item.hostProtected || entry.item.id === MESSAGE_BACKGROUND_ACTIVITY) continue;
+    // Entries folded from another server region (e.g. module/voice/call) cannot participate in same-region move_before.
+    if (entry.item.targetRegionId && entry.item.targetRegionId !== resolved.region.id) continue;
     if (entry.source !== "live" && entry.source !== "adoptable") continue;
     const pid = uIPlacementID(entry.item.id);
     order.push(pid);

@@ -988,4 +988,21 @@ describe("server-protected grouped adoption undo (#35732)", () => {
     });
     expect(writes).toHaveLength(2);
   });
+
+  it("negotiates composer_slots=1 only when both entry_presentation_v1 and composer_slots_v1 are announced", async () => {
+    const socket = open();
+    socket.push({
+      type: "hello",
+      features: [UI_PLACEMENTS_FEATURE, "ui_placements_entry_presentation_v1", "ui_placements_composer_slots_v1"],
+      ui_placements_owner: owner,
+    });
+    expect(reads).toHaveLength(1);
+    expect(reads[0].url).toBe(`${path}?view=ui_placements_entry_presentation_v1&composer_slots=1`);
+    reads[0].finish(Response.json({
+      layout: { owner, revision: "r-slots", baseline: [], overrides: [] },
+      recommendation: { digest: "d-slots", baseline: [] },
+      effective: [],
+    }));
+    await vi.waitFor(() => expect(revision()).toBe("r-slots"));
+  });
 });

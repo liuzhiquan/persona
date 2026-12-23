@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/kernel/assembly"
+	"github.com/nwverse/persona/server/internal/assistant/suggestnext"
 	"github.com/nwverse/persona/server/internal/assistant/turnread"
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -270,6 +272,30 @@ func (s *Service) askAgain(ctx context.Context, r *channel.Run, prog *chanLive, 
 type busTranscript struct {
 	s                *Service
 	machine, session string
+}
+
+func (s *Service) suggestNext() *suggestnext.Component {
+	if c := s.nextSug.Load(); c != nil {
+		return c
+	}
+	s.nextSug.CompareAndSwap(nil, assembly.NewSuggestNext(s, assembly.SuggestNextPorts{
+		DeliveryCloseout: deliveryCloseout,
+		FullItem: func(ctx context.Context, machine, sid, id string) (proto.Item, error) {
+			return busTranscript{s: s, machine: machine, session: sid}.Full(ctx, id)
+		},
+		LastTurn: func(items []proto.Item) []proto.Item { _, last := splitLastTurn(items); return last },
+		Models:   s.models,
+		NextSuggestionsOn: func(ctx context.Context) bool {
+			v := s.settings(ctx).NextSuggestions
+			return v != nil && *v
+		},
+		PublishSessions: s.publishSessions,
+		SessionWatched: func(machine, sid string) bool {
+			return s.devs != nil && s.devs.Watched(machine, sid)
+		},
+		TurnFailed: func(sess proto.Session) bool { text, _ := latestTurnError(sess); return text != "" },
+	}))
+	return s.nextSug.Load()
 }
 
 func (b busTranscript) ItemsAfter(ctx context.Context, after int) ([]proto.Item, bool, int, string, error) {

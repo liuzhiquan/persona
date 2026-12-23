@@ -131,10 +131,87 @@ describe("ComposerLayoutPlan", () => {
     expect(plan.variants["core/composer.context-meter"]).toBe("ring");
     expect(names(plan.overflow)).toContain("status-quota");
     expect(plan.hidden).toMatchObject([
-      { id: "core/composer.status-workspace", slot: inside },
-      { id: "core/composer.follow-up-mode", slot: inside },
+      { id: "core/composer.status-workspace", slot: "in-composer-right" },
+      { id: "core/composer.follow-up-mode", slot: "in-composer-right" },
     ]);
     expect(names(resolveComposerLayout(source, "regular", "standalone").inComposer)).toEqual(expect.arrayContaining(["model", "permission-mode"]));
     expect(names(resolveComposerLayout(source, "compact").bottomBar)).toEqual(["status-workspace", "context-meter", "status-source", "status-quota"]);
+  });
+
+  it("maps legacy in-composer to canonical left/right slots and honors explicit left/right/bottom-bar ordering", () => {
+    const legacyInside = uIPlacementSlotID("in-composer");
+    const left = uIPlacementSlotID("in-composer-left");
+    const right = uIPlacementSlotID("in-composer-right");
+    const bottom = uIPlacementSlotID("bottom-bar");
+    const source = snapshot(true, true);
+    source.effective = [{
+      scope: regular,
+      region_id: COMPOSER_ACTIONS_REGION,
+      entries: [
+        { ...entry("open-attachments"), slot: legacyInside },
+        { ...entry("permission-mode"), slot: legacyInside },
+        { ...entry("model"), slot: legacyInside },
+        { id: uIPlacementID("module/voice/dictation"), binding: { hosts: ["web"] }, visibility: "pinned", slot: legacyInside },
+        { ...entry("context-meter"), slot: legacyInside },
+      ],
+    }];
+    const legacyPlan = resolveComposerLayout(source, "regular");
+    expect(names(legacyPlan.inComposerLeft)).toEqual(["open-attachments", "permission-mode"]);
+    expect(names(legacyPlan.inComposerRight)).toEqual(["model", "module/voice/call", "module/voice/dictation", "context-meter"]);
+
+    // Explicit cross-side placement: move model + status-source to left, permission-mode to right, voice/call to left.
+    source.effective = [
+      {
+        scope: regular,
+        region_id: COMPOSER_ACTIONS_REGION,
+        entries: [
+          { ...entry("model"), slot: left },
+          { ...entry("open-attachments"), slot: left },
+          { ...entry("status-source"), slot: left },
+          { ...entry("permission-mode"), slot: right },
+          { ...entry("context-meter"), slot: bottom },
+        ],
+      },
+      {
+        scope: regular,
+        region_id: uIPlacementRegionID("core/composer.trailing-actions"),
+        entries: [{ id: uIPlacementID("module/voice/call"), binding: { hosts: ["web"] }, visibility: "pinned", slot: left }],
+      },
+    ];
+    const explicitPlan = resolveComposerLayout(source, "regular");
+    expect(names(explicitPlan.inComposerLeft)).toEqual(["model", "open-attachments", "status-source", "module/voice/call"]);
+    expect(names(explicitPlan.inComposerRight)).toEqual(["module/voice/dictation", "permission-mode"]);
+    expect(names(explicitPlan.bottomBar)).toContain("context-meter");
+
+    // Moving module/voice/call to bottom-bar places it in bottomBar and keeps inComposerLeft/Right clean.
+    source.effective[1]!.entries![0]!.slot = bottom;
+    const callBottom = resolveComposerLayout(source, "regular");
+    expect(callBottom.bottomBar.some(({ id, slot }) => id === "module/voice/call" && slot === "bottom-bar")).toBe(true);
+    expect(callBottom.inComposerLeft.some(({ id }) => id === "module/voice/call")).toBe(false);
+    expect(callBottom.inComposerRight.some(({ id }) => id === "module/voice/call")).toBe(false);
+  });
+
+  it("skips assistant-hidden workspace and quota status entries before spending the shared limit", () => {
+    const base = snapshot(true, true);
+    base.effective = [{
+      scope: regular,
+      region_id: COMPOSER_ACTIONS_REGION,
+      limit: 2,
+      entries: [
+        entry("status-workspace"),
+        entry("status-quota"),
+        entry("status-source"),
+        entry("open-attachments"),
+        entry("model"),
+      ],
+    }];
+    const plan = resolveComposerLayout(base, "regular", "assistant");
+    // Workspace and quota are skipped in assistant scene without consuming the limit of 2,
+    // so status-source + open-attachments both stay pinned (2 visible items, not 0).
+    expect([...plan.inComposer, ...plan.bottomBar].map(({ id }) => id)).toEqual([
+      "core/composer.open-attachments",
+      "core/composer.status-source",
+    ]);
+    expect(plan.overflow.some(({ id }) => id === "core/composer.model")).toBe(true);
   });
 });

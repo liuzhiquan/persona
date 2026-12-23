@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"strings"
 	"sync"
 	"time"
 
@@ -38,6 +39,7 @@ type memDomain struct {
 	parts     map[kbdoc.DocKind][]byte
 	books     map[kbdoc.BookName]*memBook
 	assets    map[kbdoc.AssetID]*memAsset
+	aux       map[string][]byte
 	idem      map[string]memIdem
 	tombstone bool
 }
@@ -95,6 +97,14 @@ func (s *memKBStore) domainLocked(id kbdoc.DomainID) (*memDomain, bool) {
 }
 
 func (s *memKBStore) Commit(ctx context.Context, c kbdoc.Commit) (kbdoc.CommitReceipt, error) {
+	return s.commitWithAuxInternal(ctx, c, nil)
+}
+
+func (s *memKBStore) CommitWithAux(ctx context.Context, c kbdoc.Commit, aux []kbport.AuxChange) (kbdoc.CommitReceipt, error) {
+	return s.commitWithAuxInternal(ctx, c, aux)
+}
+
+func (s *memKBStore) commitWithAuxInternal(ctx context.Context, c kbdoc.Commit, aux []kbport.AuxChange) (kbdoc.CommitReceipt, error) {
 	if err := ctx.Err(); err != nil {
 		return kbdoc.CommitReceipt{}, err
 	}
@@ -173,6 +183,36 @@ func (s *memKBStore) Commit(ctx context.Context, c kbdoc.Commit) (kbdoc.CommitRe
 		}
 	}
 
+	// Auxiliary document CAS checks happen before any mutation.
+	for i, ch := range aux {
+		if ch.Kind != kbport.AuxKindSpeakerTurns {
+			return kbdoc.CommitReceipt{}, &kbdoc.Error{Code: kbdoc.CodeInvalidParams, Field: fmt.Sprintf("aux[%d].kind", i), Message: "unsupported aux kind"}
+		}
+		switch ch.Mode {
+		case kbport.AuxModeReplace:
+			if len(ch.Bytes) > 2<<20 {
+				return kbdoc.CommitReceipt{}, &kbdoc.Error{Code: kbdoc.CodeInvalidParams, Field: fmt.Sprintf("aux[%d].bytes", i), Message: "exceeds 2 MiB"}
+			}
+		case kbport.AuxModeRemove:
+			if len(ch.Bytes) != 0 {
+				return kbdoc.CommitReceipt{}, &kbdoc.Error{Code: kbdoc.CodeInvalidParams, Field: fmt.Sprintf("aux[%d].bytes", i), Message: "must be empty for remove"}
+			}
+		default:
+			return kbdoc.CommitReceipt{}, &kbdoc.Error{Code: kbdoc.CodeInvalidParams, Field: fmt.Sprintf("aux[%d].mode", i), Message: "must be replace or remove"}
+		}
+		var cur []byte
+		if exists {
+			cur = d.aux[ch.Kind]
+		}
+		actual := ""
+		if cur != nil {
+			actual = sha256Hex(cur)
+		}
+		if actual != ch.ExpectedDigest {
+			return kbdoc.CommitReceipt{}, &kbdoc.Error{Code: kbdoc.CodeConflict, Field: fmt.Sprintf("aux[%d].expected_digest", i), Message: "auxiliary document changed since its expected digest"}
+		}
+	}
+
 	if s.commitFailBeforeApply != nil {
 		err := s.commitFailBeforeApply
 		s.commitFailBeforeApply = nil
@@ -185,9 +225,18 @@ func (s *memKBStore) Commit(ctx context.Context, c kbdoc.Commit) (kbdoc.CommitRe
 			parts:  map[kbdoc.DocKind][]byte{},
 			books:  map[kbdoc.BookName]*memBook{},
 			assets: map[kbdoc.AssetID]*memAsset{},
+			aux:    map[string][]byte{},
 			idem:   map[string]memIdem{},
 		}
 		s.domains[c.DomainID] = d
+	}
+	for _, ch := range aux {
+		switch ch.Mode {
+		case kbport.AuxModeReplace:
+			d.aux[ch.Kind] = append([]byte(nil), ch.Bytes...)
+		case kbport.AuxModeRemove:
+			delete(d.aux, ch.Kind)
+		}
 	}
 
 	coreChanged := false
@@ -231,7 +280,7 @@ func (s *memKBStore) Commit(ctx context.Context, c kbdoc.Commit) (kbdoc.CommitRe
 		assetRefs = append(assetRefs, ref)
 	}
 
-	changed := coreChanged || len(c.Docs) > 0 || len(c.DeleteDocs) > 0 || len(c.ReplaceBooks) > 0 || len(c.Assets) > 0
+	changed := coreChanged || len(c.Docs) > 0 || len(c.DeleteDocs) > 0 || len(c.ReplaceBooks) > 0 || len(c.Assets) > 0 || len(aux) > 0
 	newRev := d.rev
 	if coreChanged {
 		if d.rev == 0 {
@@ -312,11 +361,28 @@ func normalizeMeetingForTest(beforeRaw, incomingRaw []byte) []byte {
 	if br, ok := before["revs"]; ok {
 		_ = json.Unmarshal(br, &revs)
 	}
-	bump := "other"
-	if !jsonSemanticEqual(before["speakers"], in["speakers"]) {
-		bump = "speakers"
+	var parts []string
+	if !jsonSemanticEqual(before["room"], in["room"]) {
+		parts = append(parts, "room")
 	}
-	revs[bump]++
+	if !jsonSemanticEqual(before["private"], in["private"]) {
+		parts = append(parts, "private")
+	}
+	if !jsonSemanticEqual(before["followup"], in["followup"]) {
+		parts = append(parts, "followup")
+	}
+	if transcriptionShownForTest(before["transcription"]) != transcriptionShownForTest(in["transcription"]) {
+		parts = append(parts, "transcription")
+	}
+	if !jsonSemanticEqual(before["speakers"], in["speakers"]) {
+		parts = append(parts, "speakers")
+	}
+	if len(parts) == 0 {
+		parts = []string{"other"}
+	}
+	for _, part := range parts {
+		revs[part]++
+	}
 	rv, err := json.Marshal(revs)
 	if err != nil {
 		return append([]byte(nil), incomingRaw...)
@@ -343,6 +409,49 @@ func jsonSemanticEqual(a, b json.RawMessage) bool {
 		return false
 	}
 	return reflect.DeepEqual(va, vb)
+}
+
+func (s *memKBStore) AuxRead(ctx context.Context, id, file string) (bool, []byte, string, error) {
+	if err := ctx.Err(); err != nil {
+		return false, nil, "", err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d, ok := s.domainLocked(kbdoc.DomainID(id))
+	if !ok || d.tombstone {
+		return false, nil, "", &kbdoc.Error{Code: kbdoc.CodeNotFound, Field: "domain_id", Message: "domain does not exist"}
+	}
+	raw := d.aux[strings.TrimSuffix(file, ".json")]
+	if raw == nil {
+		return false, nil, "", nil
+	}
+	cp := append([]byte(nil), raw...)
+	return true, cp, sha256Hex(cp), nil
+}
+
+func (s *memKBStore) AuxWrite(ctx context.Context, id, file string, data []byte, expectedSHA string, createOnly bool) (string, int, error) {
+	if err := ctx.Err(); err != nil {
+		return "", 0, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d, ok := s.domainLocked(kbdoc.DomainID(id))
+	if !ok || d.tombstone {
+		return "", 0, &kbdoc.Error{Code: kbdoc.CodeNotFound, Field: "domain_id", Message: "domain does not exist"}
+	}
+	key := strings.TrimSuffix(file, ".json")
+	cur := d.aux[key]
+	if createOnly && cur != nil {
+		return "", 0, &kbdoc.Error{Code: kbdoc.CodeConflict, Field: "create_only", Message: "recording file already exists"}
+	}
+	if expectedSHA != "" {
+		if cur == nil || strings.ToLower(expectedSHA) != sha256Hex(cur) {
+			return "", 0, &kbdoc.Error{Code: kbdoc.CodeConflict, Field: "expected_sha256", Message: "recording file changed since the caller read it"}
+		}
+	}
+	cp := append([]byte(nil), data...)
+	d.aux[key] = cp
+	return sha256Hex(cp), len(cp), nil
 }
 
 func (s *memKBStore) UpdateBook(ctx context.Context, id kbdoc.DomainID, p kbdoc.BookPatch) (int64, error) {
@@ -458,7 +567,11 @@ func (s *memKBStore) ReadSnapshot(ctx context.Context, id kbdoc.DomainID, parts 
 		if len(want) > 0 && !want[kind] {
 			continue
 		}
-		snap.Parts = append(snap.Parts, kbdoc.DocPart{Kind: kind, Content: append([]byte(nil), data...)})
+		part := kbdoc.DocPart{Kind: kind, Content: append([]byte(nil), data...)}
+		if kind == kbdoc.DocMeeting {
+			part.Revision = meetingTokenLocked(data)
+		}
+		snap.Parts = append(snap.Parts, part)
 	}
 	for name, b := range d.books {
 		snap.Books = append(snap.Books, kbdoc.BookPatch{Book: name, Revision: b.rev, Data: append([]byte(nil), b.data...)})
@@ -621,4 +734,43 @@ func (s *memKBStore) revision(id kbdoc.DomainID) int64 {
 		return d.rev
 	}
 	return 0
+}
+
+// transcriptionShownForTest projects only the transcription fields Core's
+// meetingParts compares (timeline and bookkeeping do not bump the part).
+func transcriptionShownForTest(raw json.RawMessage) string {
+	if len(raw) == 0 || string(raw) == "null" {
+		return "null"
+	}
+	var t struct {
+		Mode      string       `json:"mode"`
+		State     string       `json:"state"`
+		Problem   string       `json:"problem"`
+		Fallback  bool         `json:"fallback"`
+		End       float64      `json:"end"`
+		FinalFrom time.Time    `json:"final_from"`
+		FinalDone float64      `json:"final_done"`
+		Gaps      [][2]float64 `json:"gaps"`
+	}
+	if json.Unmarshal(raw, &t) != nil {
+		return string(raw)
+	}
+	if t.Mode != "hub" {
+		return `{"mode"` + `:` + `"` + t.Mode + `"}`
+	}
+	shown := struct {
+		Mode, State, Problem string
+		Gaps                 [][2]float64
+		Fallback             bool
+		FinalDone, End       float64
+	}{t.Mode, t.State, t.Problem, nil, t.Fallback, 0, 0}
+	if len(t.Gaps) > 0 {
+		shown.Gaps = t.Gaps
+	}
+	if t.State == "finishing" && !t.FinalFrom.IsZero() && t.End > 0 {
+		shown.FinalDone = min(max(t.FinalDone, 0), t.End)
+		shown.End = t.End
+	}
+	out, _ := json.Marshal(shown)
+	return string(out)
 }

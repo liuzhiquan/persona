@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/ai"
+	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -20,6 +21,11 @@ type topicModelHost struct {
 }
 
 func (h topicModelHost) KnowledgeModel() JSONModel { return h.model }
+
+// Store and Logf answer New's memory bridge (#38941), which reads them when the component is built; this test reads no
+// memory and logs nothing.
+func (topicModelHost) Store() platform.Store { return nil }
+func (topicModelHost) Logf(string, ...any)   {}
 
 func TestConversationTopicsModelOverride(t *testing.T) {
 	configured, override := &conversationTopicIntegrationModelTP1{}, &conversationTopicIntegrationModelTP1{}

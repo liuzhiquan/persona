@@ -105,7 +105,7 @@ func drainServiceWork(s *Service, timeout time.Duration, stopping bool) bool {
 	timeout = cmp.Or(timeout, defaultShutdownDrainTimeout)
 	stage1 := []func(){
 		s.schedule().WaitInflight, s.relays.inflight.Wait, s.supervise.sentinelWg.Wait,
-		func() { s.parkWatchSweep.Lock(); s.parkWatchSweep.Unlock() }, s.agentWaitWg.Wait, s.notifs.deliveryWG.Wait,
+		s.parkWatchSweep.Wait, s.agentWaitWg.Wait, s.notifs.deliveryWG.Wait,
 		s.tasks.turns.judging.Wait, s.tasks.turns.recover.Wait, s.tasks.outcomeRuns.Wait,
 	}
 	var stage2 []func()

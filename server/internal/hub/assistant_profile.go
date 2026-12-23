@@ -18,6 +18,8 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/hub/hubttft"
+	"github.com/nwverse/persona/server/internal/hub/publicshare"
+	"github.com/nwverse/persona/server/internal/hub/reviewshares/reviewsections"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -513,8 +515,8 @@ func (h *Hub) assistantReviewsGet(ctx context.Context, from string, req assistan
 		return assistantwire.ReviewsGetResult{}, db.ErrReviewNotFound
 	}
 	now := time.Now().UTC()
-	sectionTitles := reviewSectionLabels(snap.Markdown)
-	enriched := enrichCommentsSectionLabels(comments, snap.Markdown)
+	sectionTitles := reviewsections.Labels(snap.Markdown)
+	enriched := reviewsections.Enrich(comments, snap.Markdown)
 	sectionKey := strings.TrimSpace(req.SectionKey)
 	wireComments := make([]assistantwire.ReviewShareComment, 0)
 	if req.IncludeComments || sectionKey != "" {
@@ -577,7 +579,7 @@ func reviewShareSummaryWire(s db.ReviewSnapshot, now time.Time) assistantwire.Re
 		ID:                   assistantwire.ReviewShareID(s.ID),
 		TokenPreview:         s.TokenPreview,
 		Title:                s.Title,
-		Status:               assistantwire.ReviewShareStatus(reviewSnapshotStatus(s, now)),
+		Status:               publicshare.Status(s, now),
 		Locked:               s.Locked,
 		HasPasscode:          s.HasPasscode,
 		SourceMachine:        s.SourceMachine,

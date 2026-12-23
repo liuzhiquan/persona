@@ -21,6 +21,7 @@ import {
   uIPlacementRegionID,
   uIPlacementRevision,
   uIPlacementScope,
+  uIPlacementSlotID,
   type UIPlacementBucket,
   type UIPlacementOwnerRef,
 } from "../../lib/ui-placements-wire";
@@ -850,5 +851,67 @@ describe("Composer + ComposerPanel + ContextMeter live `core/composer.actions` i
     await flush();
     expect(host.querySelector('[data-testid="permission-picker"]')).toBeNull();
     expect(host.querySelector('[data-testid="composer-send"]')).not.toBeNull();
+  });
+
+  it("renders arbitrary controls across in-composer-left and in-composer-right including module/voice/call while keeping Send fixed rightmost", async () => {
+    const regularScope = uIPlacementScope("web:regular");
+    const leftSlot = uIPlacementSlotID("in-composer-left");
+    const rightSlot = uIPlacementSlotID("in-composer-right");
+    const trailingRegion = uIPlacementRegionID("core/composer.trailing-actions");
+    const source = makePublicSnapshot();
+    source.effective = [
+      {
+        scope: regularScope,
+        region_id: COMPOSER_ACTIONS_REGION,
+        entries: [
+          { id: uIPlacementID("core/composer.model"), binding: { hosts: ["web"] }, visibility: "pinned", slot: leftSlot },
+          { id: uIPlacementID("core/composer.open-attachments"), binding: { hosts: ["web"] }, visibility: "pinned", slot: leftSlot },
+          { id: uIPlacementID("core/composer.permission-mode"), binding: { hosts: ["web"] }, visibility: "pinned", slot: rightSlot },
+        ],
+      },
+      {
+        scope: regularScope,
+        region_id: trailingRegion,
+        entries: [
+          { id: uIPlacementID("module/voice/call"), binding: { hosts: ["web"] }, visibility: "pinned", slot: leftSlot },
+        ],
+      },
+    ];
+
+    const plan = resolveComposerLayout(source, "regular");
+    await act(async () => {
+      root.render(
+        <ComposerLayout.Provider value={plan}>
+          <Composer
+            draftKey="m1/s-lr"
+            placeholder="Message…"
+            machineId="m1"
+            footer={<span data-testid="composer-footer-marker" />}
+            leading={<button type="button" data-testid="permission-picker">Perm</button>}
+            trailing={<button type="button" data-testid="model-pill">Model</button>}
+            action={{
+              placementId: "module/voice/call",
+              icon: "call",
+              name: "Voice call",
+              label: "Voice call",
+              primary: true,
+              onClick: () => {},
+              attributes: { "data-testid": "composer-voice" },
+            }}
+            onSend={async () => true}
+          />
+        </ComposerLayout.Provider>,
+      );
+    });
+    await flush();
+
+    const row = host.querySelector<HTMLElement>('[data-testid="composer-send"]')!.parentElement!;
+    const markers = [...row.children]
+      .map((el) =>
+        el.getAttribute("data-testid") ??
+        (el.hasAttribute("data-composer-plus") ? "plus" : el.querySelector("[data-testid='composer-footer-marker']") ? "footer" : null),
+      )
+      .filter((v): v is string => Boolean(v));
+    expect(markers).toEqual(["model-pill", "plus", "composer-voice", "footer", "permission-picker", "composer-send"]);
   });
 });

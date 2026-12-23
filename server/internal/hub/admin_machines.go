@@ -18,8 +18,9 @@ import (
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
-// Machines admin page + hub.json machine-entry helpers moved to hub/httpauth/admin_handlers_machines.go. The root
-// keeps the exact route literals here and the lowercase helpers the other root call sites/tests use.
+// Machines admin page + hub.json machine-entry helpers live in hub/httpauth/admin_handlers_machines.go; route
+// registration is httpauth.Admin.RegisterMachineRoutes. The root keeps the lowercase helpers its other call sites
+// and white-box tests use.
 
 var adminMachineID = httpauth.AdminMachineID
 
@@ -38,30 +39,9 @@ func setMachineField(o *jsonObject, id, key string, v any) error {
 
 func (h *Hub) adminMachines() []adminMachine { return h.adminCore().Machines() }
 
-func (h *Hub) adminMachineRoutes(mux *http.ServeMux) {
-	a := h.adminCore()
-	mux.HandleFunc("GET /api/v1/admin/machines", a.HandleMachines)
-	mux.HandleFunc("POST /api/v1/admin/machines/ssh/test", a.HandleMachinesSSHTest)
-	mux.HandleFunc("POST /api/v1/admin/machines", a.HandleCreateMachine)
-	mux.HandleFunc("PUT /api/v1/admin/machines/{id}", a.HandleRenameMachine)
-	mux.HandleFunc("DELETE /api/v1/admin/machines/{id}", a.HandleDeleteMachine)
-	mux.HandleFunc("POST /api/v1/admin/machines/{id}/connector", a.HandleMachineConnector)
-	mux.HandleFunc("POST /api/v1/admin/machines/{id}/reconnect", a.HandleMachineReconnect)
-	mux.HandleFunc("POST /api/v1/admin/machines/{id}/link-pair", a.HandleMachineLinkPair)
-	mux.HandleFunc("POST /api/v1/admin/machines/{id}/revoke", func(w http.ResponseWriter, r *http.Request) {
-		httpauth.ServeMachineRevoke(w, r, h.machineRevokeDeps(), "admin", "admin")
-	})
-	mux.HandleFunc("POST /api/v1/admin/machines/{id}/unrevoke", func(w http.ResponseWriter, r *http.Request) {
-		httpauth.ServeMachineUnrevoke(w, r, h.machineRevokeDeps(), "admin", "admin")
-	})
-	mux.HandleFunc("GET /api/v1/admin/machines/revoked", func(w http.ResponseWriter, r *http.Request) {
-		httpauth.ServeMachineRevokedList(w, r, h.machineRevokeDeps())
-	})
-}
-
-// Devices page + owner-sharing projection moved to hub/httpauth/admin_handlers_devices.go. The root keeps the exact
-// route literals, the store-adapter accessors owner_subjects.go uses, qrRows for pairing.go and the memberRefuses
-// method the other admin route files call.
+// Devices page + owner-sharing projection live in hub/httpauth/admin_handlers_devices.go; route registration is
+// httpauth.Admin.RegisterDeviceRoutes. The root keeps the store-adapter accessors owner_subjects.go uses, qrRows for
+// pairing.go and the memberRefuses method the other admin route files call.
 
 type ownerBindingsStore = httpauth.OwnerBindingStore
 type ownerAutoEnrollmentsStore = httpauth.OwnerAutoStore
@@ -92,13 +72,6 @@ func qrRows(text string) ([]string, int, error) { return httpauth.QRRows(text) }
 
 func (h *Hub) memberRefuses(w http.ResponseWriter) bool {
 	return h.adminCore().MemberRefuses(w)
-}
-
-func (h *Hub) adminDeviceRoutes(mux *http.ServeMux) {
-	a := h.adminCore()
-	mux.HandleFunc("GET /api/v1/admin/devices", a.HandleDevices)
-	mux.HandleFunc("DELETE /api/v1/admin/devices/{id}", a.HandleDeleteDevice)
-	mux.HandleFunc("POST /api/v1/admin/devices/pair", a.HandlePairDevice)
 }
 
 type adminManagerView struct {

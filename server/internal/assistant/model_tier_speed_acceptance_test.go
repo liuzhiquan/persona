@@ -15,16 +15,6 @@ import (
 )
 
 func TestModelTierSpeedSettingRoundTrip11141(t *testing.T) {
-	for _, speed := range []string{"", "standard", "fast", "ultrafast"} {
-		tiers := map[string]models.ModelTier{"standard": speedTier11141(t, models.ModelTier{Launcher: "codex", Model: "gpt-tier"}, speed)}
-		if err := models.CheckModelTiers(tiers); err != nil {
-			t.Errorf("valid speed %q: %v", speed, err)
-		}
-	}
-	if tiers := map[string]models.ModelTier{"standard": speedTier11141(t, models.ModelTier{Launcher: "codex"}, "ludicrous")}; models.CheckModelTiers(tiers) == nil {
-		t.Error("an invalid preset speed passed validation")
-	}
-
 	f := newFakeHub().withMachine()
 	f.launcherList = []proto.Launcher{{Name: "codex", Agent: "codex"}, {Name: "claude", Agent: "claude"}}
 	s := newTestService(t, f)

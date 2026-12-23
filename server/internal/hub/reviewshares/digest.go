@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/extwire"
+	"github.com/nwverse/persona/server/internal/hub/reviewshares/reviewsections"
 )
 
 const (
@@ -32,7 +33,6 @@ type DigestStore interface {
 
 type Delivery interface {
 	BeginDigest(context.Context) (release func(), ok bool)
-	EnrichComments([]db.ReviewComment, string) []db.ReviewComment
 	Notify(extwire.NotifyRequest) (body string, sent bool, err error)
 	Manager(ctx context.Context, machine, session string) string
 	Inbox(context.Context, string, assistantwire.InboxRound) error
@@ -180,7 +180,7 @@ func (digests *Digests) Flush(ctx context.Context, store DigestStore, host Deliv
 }
 
 func deliverAndMark(ctx context.Context, store DigestStore, host Delivery, batch db.ReviewCommentDigestBatch, now time.Time) (string, bool, error) {
-	batch.Comments = host.EnrichComments(batch.Comments, batch.Snapshot.Markdown)
+	batch.Comments = reviewsections.Enrich(batch.Comments, batch.Snapshot.Markdown)
 	title, body := formatReviewDigest(batch)
 	notifyID := "review-digest-" + batch.Snapshot.ID
 	if len(notifyID) > extwire.NotifyIDMost {

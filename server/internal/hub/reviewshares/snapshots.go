@@ -19,6 +19,7 @@ import (
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/hub/publicshare"
+	"github.com/nwverse/persona/server/internal/hub/reviewshares/reviewsections"
 )
 
 const (
@@ -54,8 +55,6 @@ type Host interface {
 	HashPasscode(string) (string, error)
 	PublicURL(token string) string
 	InviteKey() []byte
-	SectionLabels(markdown string) map[string]string
-	SectionLabel(markdown, sectionKey, storedLabel, quoteText string) string
 }
 
 type Owner struct {
@@ -359,10 +358,10 @@ func (owner Owner) Get(w http.ResponseWriter, r *http.Request) {
 	apierr.WriteJSON(w, reviewGetResponse{
 		Review:        detail,
 		Assets:        assets,
-		Comments:      owner.host.EnrichComments(comments, snap.Markdown),
+		Comments:      reviewsections.Enrich(comments, snap.Markdown),
 		Events:        events,
 		Invites:       owner.reviewInviteSummaries(invites, now),
-		SectionTitles: owner.host.SectionLabels(snap.Markdown),
+		SectionTitles: reviewsections.Labels(snap.Markdown),
 	})
 }
 

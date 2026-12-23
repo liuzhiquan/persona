@@ -8,8 +8,8 @@ import { countdown, liveAccounts, resetLabel, useUsageWindows, windowKey, type U
 import type { Item, Session } from "../../../lib/types";
 import { copyText, IconButton, Menu, useMenu, useNow, type MenuItem } from "../../../ui/atoms";
 import { Icon } from "../../../ui/icons";
-import { ComposerLayout, StandaloneLayout } from "./composer-layout/host";
-import { meterVariant, type ComposerEntry, type ComposerEntryID } from "../../chat/composer-layout/resolve";
+import { ComposerBottomActionSlot, ComposerLayout, StandaloneLayout } from "./composer-layout/host";
+import { COMPOSER_VOICE_CALL, meterVariant, type ComposerEntry, type ComposerEntryID } from "../../chat/composer-layout/resolve";
 import {
   COMPOSER_STATUS_QUOTA,
   COMPOSER_STATUS_SOURCE,
@@ -26,6 +26,7 @@ export interface AgentStatusLineProps {
   entry?: ComposerEntry;
   leading?: ReactNode;
   trailing?: ReactNode;
+  hasAction?: boolean;
   showSource?: boolean;
   assistant?: boolean;
   items?: readonly Item[];
@@ -101,7 +102,8 @@ export function useStatusControls(entry?: ComposerEntry) {
 
 import { AGENT_STATUS_ITEM_CLASS } from "../../chat/ChatControlAtoms";
 
-function LegacyAgentStatusLine({ session, showSource, assistant, items, onCompact, compactBlocked, onJumpToItem, entry, leading, trailing }: AgentStatusLineProps) {
+function LegacyAgentStatusLine({ session, showSource, assistant, items, onCompact, compactBlocked, onJumpToItem, entry, leading, trailing, hasAction }: AgentStatusLineProps) {
+  const setBottomActionEl = useContext(ComposerBottomActionSlot)?.[1];
   const { entries, variants, wants } = useStatusControls(entry);
   const isAssistant = Boolean(assistant || session.assistant);
   const source = wants(COMPOSER_STATUS_SOURCE) && showSource && sourceSubtitle(session)
@@ -170,6 +172,9 @@ function LegacyAgentStatusLine({ session, showSource, assistant, items, onCompac
     "core/composer.context-meter": contextNode,
     "core/composer.permission-mode": leading,
     "core/composer.model": trailing,
+    [COMPOSER_VOICE_CALL]: hasAction && setBottomActionEl ? (
+      <span ref={setBottomActionEl} className="inline-flex items-center" />
+    ) : null,
   };
   if (entry) return controls[entry.id];
   const visible = entries.filter(({ id }) => controls[id]);

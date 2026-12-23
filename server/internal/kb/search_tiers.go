@@ -2,8 +2,10 @@ package kb
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -149,7 +151,10 @@ func (s *tieredScan) hitRecency(rel string, st fileStat, raw string) time.Time {
 		var meta struct {
 			Started time.Time `json:"started_at"`
 		}
-		data := s.recording[id]["meta.json"]
+		var data []byte
+		if s.recording != nil {
+			data = s.recording.get(id)["meta.json"]
+		}
 		if r := dateOnlyRecording(data); r != nil {
 			return s.calendarRank(r.DateOnly())
 		}
@@ -194,13 +199,14 @@ type bucketKey struct {
 
 type tieredScan struct {
 	engine           *Engine
+	ctx              context.Context
 	ws               []string
 	filter           *searchFilter
 	kindFilter       string
 	skipPath         func(string) bool
 	skips            []func(string) bool
 	folded           func(string) bool
-	recording        map[string]map[string][]byte
+	recording        *recordingSearchCache
 	coverage         *searchCoverage
 	alias            *aliasQuery
 	now              time.Time
@@ -219,26 +225,35 @@ func (s *tieredScan) calendarRank(date string) time.Time {
 	return at
 }
 
+func (s *tieredScan) stopped() bool { return s.ctx != nil && s.ctx.Err() != nil }
+
 // collectTiered visits every eligible file that can improve the result.
 // Index pruning is independent of both the page size and the coverage counter.
-func (e *Engine) collectTiered(ws []string, filter *searchFilter,
+func (e *Engine) collectTiered(ctx context.Context, ws []string, filter *searchFilter,
 	extraDirs []string, messages bool, limit, mode int, kindFilter string,
 	skipPath func(rel string) bool, skips []func(line string) bool, coverage *searchCoverage,
 ) []tieredHit {
-	return e.collectTieredWithAlias(ws, filter, extraDirs, messages, limit, mode, kindFilter, skipPath, skips, coverage, nil)
+	return e.collectTieredWithAlias(ctx, ws, filter, extraDirs, messages, limit, mode, kindFilter, skipPath, skips, coverage, nil)
 }
 
-func (e *Engine) collectTieredWithAlias(ws []string, filter *searchFilter,
+func (e *Engine) collectTieredWithAlias(ctx context.Context, ws []string, filter *searchFilter,
 	extraDirs []string, messages bool, limit, mode int, kindFilter string,
 	skipPath func(rel string) bool, skips []func(line string) bool, coverage *searchCoverage, alias *aliasQuery,
 ) []tieredHit {
-	s := tieredScan{engine: e, ws: ws, filter: filter, kindFilter: kindFilter, skipPath: skipPath, skips: skips,
-		folded: e.foldedMeetingFiles(), coverage: coverage, alias: alias, now: e.now(), zone: e.Store.Zone(), gen: e.find.begin(), limit: limit,
+	s := tieredScan{engine: e, ctx: ctx, ws: ws, filter: filter, kindFilter: kindFilter, skipPath: skipPath, skips: skips,
+		folded: e.foldedMeetingFiles(ctx), coverage: coverage, alias: alias, now: e.now(), zone: e.Store.Zone(), gen: e.find.begin(), limit: limit,
 		entityCap: max(3, limit/8), mode: mode, buckets: make(map[bucketKey]*searchBucket)}
 	if kindFilter == "" || kindFilter == KindRecording {
-		s.recording = e.Store.recordingSearchView()
+		recStart := time.Now()
+		s.recording = e.Store.recordingSearchSourceContext(ctx)
+		e.logSearchPhase("recording snapshot", time.Since(recStart))
 	}
-	o := e.rankedFiles(kindFilter, messages)
+	walkStart := time.Now()
+	o := e.rankedFilesContext(ctx, kindFilter, messages)
+	e.logSearchPhase("directory walk", time.Since(walkStart))
+	if s.stopped() {
+		return nil
+	}
 	if messages && (kindFilter == "" || kindFilter == KindChat) {
 		// Rank each distinct date once. Pruning and scoring must agree even
 		// across a zone change, and index workers only read this table.
@@ -263,6 +278,13 @@ func (e *Engine) collectTieredWithAlias(ws []string, filter *searchFilter,
 		}
 	}
 	s.scanEnts(files, false, limit)
+	if s.stopped() {
+		var out []tieredHit
+		for _, b := range s.buckets {
+			out = append(out, b.hits...)
+		}
+		return selectTiered(out, limit, kindFilter == "")
+	}
 	// If enough originals from non-curated kinds already match, derived
 	// pages cannot backfill. Keep a full pool when layers share entities.
 	n := 0
@@ -277,9 +299,18 @@ func (e *Engine) collectTieredWithAlias(ws []string, filter *searchFilter,
 		capacity = max(1, derivedQuota(limit, 1))
 	}
 	s.scanEnts(derived, false, capacity)
-	if kindFilter == "" {
+	if kindFilter == "" && !s.stopped() {
 		for _, dir := range extraDirs {
+			if s.stopped() {
+				break
+			}
 			_ = filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+				if extraDirWalkHook != nil {
+					extraDirWalkHook(p)
+				}
+				if s.stopped() {
+					return fs.SkipAll
+				}
 				if err != nil {
 					return nil
 				}
@@ -394,6 +425,9 @@ func (s *tieredScan) scanText(rel string, t *findText, ok bool) {
 }
 
 func (s *tieredScan) scanFile(p, rel string) {
+	if s.stopped() {
+		return
+	}
 	t, _, ok := s.engine.searchText(p, s.gen, s.recording)
 	s.scanText(rel, t, ok)
 }
@@ -476,6 +510,9 @@ func (s *tieredScan) scanEnts(l []*dirEnt, days bool, capacity int) {
 	}
 	if days && s.filter == nil {
 		for _, d := range l {
+			if s.stopped() {
+				return
+			}
 			if d.kind() == KindChat && s.dayCanRank(d) && (s.skipPath == nil || !s.skipPath(d.rel)) {
 				s.scanFile(d.fullPath(s.engine.Store.Dir), d.rel)
 			}
@@ -483,10 +520,16 @@ func (s *tieredScan) scanEnts(l []*dirEnt, days bool, capacity int) {
 		return
 	}
 	for len(l) > 0 {
+		if s.stopped() {
+			return
+		}
 		part := l[:min(1024, len(l))]
 		l = l[len(part):]
 		candidates := make([]candidate, len(part))
 		each(len(part), workers, func(i int) {
+			if s.stopped() {
+				return
+			}
 			d := part[i]
 			if days && !s.dayCanRank(d) {
 				return
@@ -522,6 +565,9 @@ func (s *tieredScan) scanEnts(l []*dirEnt, days bool, capacity int) {
 			})
 		}
 		for _, c := range candidates {
+			if s.stopped() {
+				return
+			}
 			d := c.d
 			if days && !s.dayCanRank(d) {
 				continue
@@ -599,15 +645,15 @@ func (e *Engine) searchTiered(query string, messages bool, limit int, skipPath f
 func (e *Engine) searchTieredScoped(query, kindFilter string, messages bool, limit int, skipPath func(rel string) bool,
 	skip ...func(line string) bool,
 ) searchReport {
-	return e.searchTieredCovered(nil, query, kindFilter, messages, limit, skipPath, skip...)
+	return e.searchTieredCovered(context.Background(), nil, query, kindFilter, messages, limit, skipPath, skip...)
 }
 
-func (e *Engine) searchTieredCovered(coverage *searchCoverage, query, kindFilter string, messages bool, limit int, skipPath func(rel string) bool,
+func (e *Engine) searchTieredCovered(ctx context.Context, coverage *searchCoverage, query, kindFilter string, messages bool, limit int, skipPath func(rel string) bool,
 	skip ...func(line string) bool,
 ) searchReport {
 	ws := words(query)
 	report := searchReport{Query: query, Words: ws}
-	if len(ws) == 0 || limit <= 0 {
+	if len(ws) == 0 || limit <= 0 || ctx.Err() != nil {
 		return report
 	}
 
@@ -629,13 +675,17 @@ func (e *Engine) searchTieredCovered(coverage *searchCoverage, query, kindFilter
 	// expansion broadens each word into an OR group inside this same scan; the index filter is an Any union because
 	// requiring every alternative would reject valid synonym-only matches.
 	aliases := e.aliasQueryFor(ws)
-	andFilter := e.searchFilter(ws)
+	andFilter := e.searchFilterContext(ctx, ws)
 	if aliases != nil {
-		andFilter = e.searchFilterAny(aliases.terms)
+		andFilter = e.searchFilterAnyContext(ctx, aliases.terms)
 	}
-	andHits := e.collectTieredWithAlias(ws, andFilter, extraDirs, messages, limit, fallbackNone, kindFilter, skipPath, skip, coverage, aliases)
+	andHits := e.collectTieredWithAlias(ctx, ws, andFilter, extraDirs, messages, limit, fallbackNone, kindFilter, skipPath, skip, coverage, aliases)
 	if len(andHits) > 0 {
 		report.AliasExpanded = aliases != nil
+		report.Hits = andHits
+		return report
+	}
+	if ctx.Err() != nil {
 		report.Hits = andHits
 		return report
 	}
@@ -645,8 +695,8 @@ func (e *Engine) searchTieredCovered(coverage *searchCoverage, query, kindFilter
 	sTokens := scriptTokens(query)
 	var sFilter *searchFilter
 	if len(sTokens) >= 2 && !slices.Equal(sTokens, ws) {
-		sFilter = e.searchFilter(sTokens)
-		segHits := e.collectTiered(sTokens, sFilter, extraDirs, messages, limit, fallbackNone, kindFilter, skipPath, skip, coverage)
+		sFilter = e.searchFilterContext(ctx, sTokens)
+		segHits := e.collectTiered(ctx, sTokens, sFilter, extraDirs, messages, limit, fallbackNone, kindFilter, skipPath, skip, coverage)
 		if len(segHits) > 0 {
 			report.Words = sTokens
 			report.Hits = segHits
@@ -656,6 +706,9 @@ func (e *Engine) searchTieredCovered(coverage *searchCoverage, query, kindFilter
 
 	// Stage 2: paragraph / nearby-line proximity AND when 2+ tokens exist (heading + bullets, adjacent lines),
 	// or when an unspaced CJK compound of 4+ runes splits into boundary anchors (e.g. "知识库检索" -> "知识"+"检索").
+	if ctx.Err() != nil {
+		return report
+	}
 	proxTerms := sTokens
 	if len(proxTerms) < 2 {
 		proxTerms = cjkAnchorTerms(sTokens)
@@ -666,12 +719,12 @@ func (e *Engine) searchTieredCovered(coverage *searchCoverage, query, kindFilter
 			if slices.Equal(proxTerms, ws) {
 				proxFilter = andFilter
 			} else {
-				proxFilter = e.searchFilter(proxTerms)
+				proxFilter = e.searchFilterContext(ctx, proxTerms)
 			}
 		}
 		// If CJK anchors differ from ws, first try same-line AND on the anchors (e.g. "知识库的检索优化").
 		if !slices.Equal(proxTerms, sTokens) {
-			anchorHits := e.collectTiered(proxTerms, proxFilter, extraDirs, messages, limit, fallbackNone, kindFilter, skipPath, skip, coverage)
+			anchorHits := e.collectTiered(ctx, proxTerms, proxFilter, extraDirs, messages, limit, fallbackNone, kindFilter, skipPath, skip, coverage)
 			if len(anchorHits) > 0 {
 				report.Words = proxTerms
 				report.Fallback = true
@@ -680,7 +733,7 @@ func (e *Engine) searchTieredCovered(coverage *searchCoverage, query, kindFilter
 				return report
 			}
 		}
-		proxHits := e.collectTiered(proxTerms, proxFilter, extraDirs, messages, limit, fallbackProximity, kindFilter, skipPath, skip, coverage)
+		proxHits := e.collectTiered(ctx, proxTerms, proxFilter, extraDirs, messages, limit, fallbackProximity, kindFilter, skipPath, skip, coverage)
 		if len(proxHits) > 0 {
 			report.Words = proxTerms
 			report.Fallback = true
@@ -691,14 +744,17 @@ func (e *Engine) searchTieredCovered(coverage *searchCoverage, query, kindFilter
 	}
 
 	// Stage 3: relaxed ranked OR over CJK-bigram-expanded terms (for multi-word queries or CJK compounds >= 3 chars).
+	if ctx.Err() != nil {
+		return report
+	}
 	relaxedTerms := expandCJKTerms(sTokens)
 	if len(relaxedTerms) < 2 {
 		return report
 	}
 
 	// The union filter keeps files that can match even a single term.
-	orFilter := e.searchFilterAny(relaxedTerms)
-	orHits := e.collectTiered(relaxedTerms, orFilter, extraDirs, messages, limit, fallbackRelaxedOR, kindFilter, skipPath, skip, coverage)
+	orFilter := e.searchFilterAnyContext(ctx, relaxedTerms)
+	orHits := e.collectTiered(ctx, relaxedTerms, orFilter, extraDirs, messages, limit, fallbackRelaxedOR, kindFilter, skipPath, skip, coverage)
 	if len(orHits) == 0 {
 		return report
 	}
@@ -715,6 +771,8 @@ func (e *Engine) searchTieredCovered(coverage *searchCoverage, query, kindFilter
 func (e *Engine) SearchTieredText(query string, messages bool, limit int, skipPath func(rel string) bool,
 	skip ...func(line string) bool,
 ) string {
+	release, _ := e.beginSearch(context.Background())
+	defer release()
 	return FormatSearchReport(e.searchTiered(query, messages, limit, skipPath, skip...))
 }
 
@@ -724,11 +782,24 @@ func (e *Engine) SearchTieredText(query string, messages bool, limit int, skipPa
 func (e *Engine) SearchTieredResults(query, kind string, messages bool, limit int, skipPath func(rel string) bool,
 	skip ...func(line string) bool,
 ) []Result {
+	return e.SearchTieredResultsContext(context.Background(), query, kind, messages, limit, skipPath, skip...)
+}
+
+// SearchTieredResultsContext is SearchTieredResults with foreground admission and cancellation. It returns the
+// results gathered before the context ends.
+func (e *Engine) SearchTieredResultsContext(ctx context.Context, query, kind string, messages bool, limit int, skipPath func(rel string) bool,
+	skip ...func(line string) bool,
+) []Result {
+	release, err := e.beginSearch(ctx)
+	if err != nil {
+		return nil
+	}
+	defer release()
 	if limit <= 0 || strings.TrimSpace(query) == "" {
 		return nil
 	}
 	hitLimit := max(limit*hitsPerResult, 24)
-	rep := e.searchTieredScoped(query, kind, messages, hitLimit, skipPath, skip...)
+	rep := e.searchTieredCovered(ctx, nil, query, kind, messages, hitLimit, skipPath, skip...)
 	if len(rep.Hits) == 0 {
 		return nil
 	}
@@ -790,6 +861,8 @@ func (e *Engine) SearchTieredResults(query, kind string, messages bool, limit in
 func (e *Engine) SearchKindText(query, kind string, messages bool, limit int, skipPath func(rel string) bool,
 	skip ...func(line string) bool,
 ) string {
+	release, _ := e.beginSearch(context.Background())
+	defer release()
 	return formatScopedSearch(e.searchTieredScoped(query, kind, messages, limit, skipPath, skip...), kind)
 }
 

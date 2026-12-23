@@ -20,6 +20,7 @@ import { COMPOSER_STATUS_BAR_REGION } from "../../chat/composer-status-bar-place
 import { resolveSidebarConversationIndent } from "../../sidebar-placements";
 import type { WorkbenchItemDef } from "../interface-layout-catalog";
 import {
+  COMPOSER_TRAILING_ACTIONS_REGION,
   entryChoicesAt,
   hasIndentFields,
   indentChoicesAt,
@@ -141,7 +142,11 @@ export function planCopyScopeDiff(
 
   for (const resolved of resolvedRegions) {
     if (resolved.region.owner !== "ui_placements") continue;
-    if (unified && resolved.region.id === COMPOSER_STATUS_BAR_REGION && resolved.items.length === 0) continue;
+    if (
+      unified &&
+      (resolved.region.id === COMPOSER_STATUS_BAR_REGION || resolved.region.id === COMPOSER_TRAILING_ACTIONS_REGION) &&
+      resolved.items.length === 0
+    ) continue;
 
     const regionId = uIPlacementRegionID(resolved.region.id);
     const sourceBucket = sourceByRegion.get(regionId);

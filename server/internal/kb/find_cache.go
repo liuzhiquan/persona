@@ -2,6 +2,7 @@ package kb
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"os"
 	"path/filepath"
@@ -181,12 +182,16 @@ func (c *findCache) begin() uint64 {
 
 // Recording text bypasses the disk cache: a journal may mask a newer physical
 // file without changing that file's stat. Other archive files keep their cache.
-func (e *Engine) searchText(p string, gen uint64, recording map[string]map[string][]byte) (*findText, fileStat, bool) {
+func (e *Engine) searchText(p string, gen uint64, recording *recordingSearchCache) (*findText, fileStat, bool) {
 	rel, err := filepath.Rel(e.Store.Dir, p)
 	if err == nil {
 		parts := strings.Split(filepath.ToSlash(rel), "/")
 		if len(parts) == 3 && parts[0] == KindRecording && (parts[2] == "meta.json" || parts[2] == "transcript.md") {
-			raw := e.Store.recordingSearchText(recording[parts[1]], parts[2])
+			var accepted map[string][]byte
+			if recording != nil {
+				accepted = recording.get(parts[1])
+			}
+			raw := e.Store.recordingSearchText(accepted, parts[2])
 			if raw == nil {
 				return nil, fileStat{}, false
 			}
@@ -331,6 +336,12 @@ func (c *findCache) prune(gen uint64) {
 // entries returns the lists' entries, built again by list unless metas (the JSON files' stats now) are those they
 // were built from. The map is shared: callers only read it.
 func (c *findCache) entries(metas []fileStat, list func() map[string]Entry) map[string]Entry {
+	return c.entriesContext(context.Background(), metas, list)
+}
+
+// entriesContext is entries with a cancellation check before the rebuilt map is published. A Find canceled while
+// recording metadata is being gathered must not leave a partial known map for later searches.
+func (c *findCache) entriesContext(ctx context.Context, metas []fileStat, list func() map[string]Entry) map[string]Entry {
 	c.mu.Lock()
 	if c.known != nil && slices.Equal(c.metas, metas) {
 		known := c.known
@@ -339,13 +350,21 @@ func (c *findCache) entries(metas []fileStat, list func() map[string]Entry) map[
 	}
 	c.mu.Unlock()
 	known := list()
+	if ctx.Err() != nil {
+		return known
+	}
 	for _, m := range metas {
 		if settling(m) {
 			return known // a file just written: build again next time
 		}
 	}
+	if ctx.Err() != nil {
+		return known
+	}
 	c.mu.Lock()
-	c.metas, c.known = metas, known
+	if ctx.Err() == nil {
+		c.metas, c.known = metas, known
+	}
 	c.mu.Unlock()
 	return known
 }
