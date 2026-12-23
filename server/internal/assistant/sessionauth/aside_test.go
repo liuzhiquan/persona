@@ -54,7 +54,7 @@ func TestStartsAsideStartingCoversEveryStartOnItsMachine(t *testing.T) {
 	if b.AsideStarting("mac") {
 		t.Fatal("the starts ended and one still shows")
 	}
-	defer b.Begin("mac", "", "")() // an ordinary start is no side start
+	defer b.Begin("mac", "", StartCatalog{})() // an ordinary start is no side start
 	if b.AsideStarting("mac") {
 		t.Fatal("an ordinary start counted as a side start")
 	}

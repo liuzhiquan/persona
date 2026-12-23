@@ -4,7 +4,6 @@ package assistant
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -90,34 +89,7 @@ func TestInputCardSource(t *testing.T) {
 	}
 }
 
-// Push level follows ownership: non-owner and subscribed cards wait as P1, the six owner classes interrupt as P0; ask_user priority and internal execution questions are both P1.
-func TestCardPushLevel(t *testing.T) {
-	ask := func(input string) proto.Interaction {
-		return proto.Interaction{ID: "ix_ask", Kind: proto.IxQuestion, ToolName: cardAskUser, ToolInput: json.RawMessage(input)}
-	}
-	cases := []struct {
-		name string
-		ix   proto.Interaction
-		want string
-	}{{"agent permission is non-owner", proto.Interaction{ID: "ix_perm", Kind: proto.IxPermission, ToolName: "Bash"}, assistantwire.LevelP1},
-		{"agent question is non-owner", proto.Interaction{ID: "ix_question", Kind: proto.IxQuestion, ToolName: "work_card"}, assistantwire.LevelP1}, {"agent plan is non-owner", proto.Interaction{ID: "ix_plan", Kind: proto.IxPlan}, assistantwire.LevelP1},
-		{"internal ask_user", ask(`{"decision_scope":"internal"}`), assistantwire.LevelP1}, {"priority ask_user", ask(`{"why_owner":"priority"}`), assistantwire.LevelP1},
-		{"acceptance ask_user", ask(`{"why_owner":"acceptance"}`), assistantwire.LevelP0}, {"owner knowledge ask_user", ask(`{"why_owner":"only_owner_knows"}`), assistantwire.LevelP0},
-		{"outward ask_user", ask(`{"why_owner":"visible_to_others"}`), assistantwire.LevelP0}, {"irreversible ask_user", ask(`{"why_owner":"irreversible"}`), assistantwire.LevelP0},
-		{"personal unlock owner action", ask(`{"owner_action":"personal_unlock"}`), assistantwire.LevelP0},
-		{"login owner action", ask(`{"owner_action":"login"}`), assistantwire.LevelP0}, {"second factor owner action", ask(`{"owner_action":"second_factor"}`), assistantwire.LevelP0},
-		{"experience check owner action", ask(`{"owner_action":"experience_check"}`), assistantwire.LevelP0}, {"spending owner action", ask(`{"owner_action":"spending"}`), assistantwire.LevelP0},
-		{"a secret or form is in person", proto.Interaction{ID: "ix_secret", Kind: proto.IxQuestion, Secret: true}, assistantwire.LevelP0},
-		{"an outward write is owner's", proto.Interaction{ID: "ix_out", Kind: proto.IxPermission, OutwardWrite: true}, assistantwire.LevelP0}, {"a trusted direction card", proto.Interaction{ID: "ix_direction", Kind: proto.IxPermission, ToolName: "persona_settings",
-			SessionTitle: "Persona", DecisionClass: proto.DecisionDirection}, assistantwire.LevelP0}}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := cardPushLevel(tc.ix); got != tc.want {
-				t.Fatalf("cardPushLevel() = %q, want %q", got, tc.want)
-			}
-		})
-	}
-} // The per-category source loop lives in cardpolicy (TestCategoryPushLevelMatrix).
+// The per-category source loop lives in cardpolicy (TestCategoryPushLevelMatrix).
 // Day report totals all/six kinds/none-by-source (most first), rows use the table's current kind; sent to main once daily from briefing time, kept quiet: no owner push or session message.
 func TestCardLedgerReportGoesToTheMainConversationWithoutAPush(t *testing.T) {
 	s, f := newQuietService(t)

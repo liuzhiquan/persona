@@ -19,7 +19,7 @@ import (
 
 // Host is what the next-message suggestion takes from the rest of the assistant: the platform's base, the models,
 // and what it asks of the settings, the hub's watches, the session lists and the transcripts in its own words
-// (docs/server/architecture.md "The assistant root package"). The root's suggestnext_wire.go implements it.
+// (docs/server/architecture.md "The assistant root package"). kernel/assembly implements it with narrow root callbacks.
 type Host interface {
 	platform.Base
 

@@ -72,10 +72,11 @@ func TestAPIOwnerDoesNotLetWildcardTakeLiteralRecordingRoute(t *testing.T) {
 		t.Fatalf("ordinary recording selected owner=%q api=%+v", owner, api)
 	}
 
+	// day-audio-upload is a resident Core route (#39166): an exact declaration does not take it either.
 	reports[manager] = append(reports[manager], extwire.APIPrefix{
 		Prefix: "recordings", Routes: []string{"PUT /day-audio-upload"},
 	})
-	if owner, api := APIOwner("", manager, reporters, lookup, "recordings", http.MethodPut, literal); owner != manager || api == nil {
-		t.Fatalf("exact literal declaration selected owner=%q api=%+v", owner, api)
+	if owner, api := APIOwner("", manager, reporters, lookup, "recordings", http.MethodPut, literal); owner != "" || api != nil {
+		t.Fatalf("exact literal declaration took the resident route: owner=%q api=%+v", owner, api)
 	}
 }

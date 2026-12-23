@@ -3,7 +3,8 @@
 // the conversation's next turn behind "Try it"; and the record the readiness keeps in the settings (the probe, a
 // completed turn, a refused start, the user's "Later"). It moved out of the root package as one component (#7891): it
 // reaches the rest of the assistant only through its Host, and the root reaches it only through its exported methods.
-// The main conversation as its machine lists it stays in the root (readiness_wire.go), with the fleet it reads.
+// The main conversation as its machine lists it stays in the root (readinessMain in fleet_machines.go), with the fleet
+// it reads.
 //
 //persona:layer application
 package readiness
@@ -21,7 +22,7 @@ import (
 
 // Host is what the readiness takes from the rest of the assistant: the platform's base and routes, and what it reads
 // of the settings, the fleet and the models, each in its own words (docs/server/architecture.md "The assistant root
-// package"). The root's readiness_wire.go implements it.
+// package"). kernel/assembly implements it with narrow root callbacks.
 type Host interface {
 	platform.Base
 	platform.Routes
@@ -56,7 +57,7 @@ type Host interface {
 
 // Component is the readiness on a Host, with the state the Service held before the move: the record read from the
 // settings, the probe on its way, and the machines' Claude Code versions and sign-in status. A Service gets it at its
-// first use (the root's readiness_wire.go).
+// first use; kernel/assembly constructs its Host.
 type Component struct {
 	host  Host
 	ready readinessBook

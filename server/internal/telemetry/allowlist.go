@@ -332,6 +332,14 @@ var (
 		desc: "Time from a message the hub handed to an Agent to the Agent's first streamed token"})
 )
 
+// What the spans above do not show, so a gap in a trace view can be told from a program that stood still.
+var (
+	metricRequestsOver = listedMetric(metricDef{name: "persona.trace.requests.over_limit", unit: "{request}", kind: "counter",
+		desc: "Requests whose sampled trace the hub did not continue, their device being over its limit for the minute"})
+	metricSpansDropped = listedMetric(metricDef{name: "persona.trace.spans.dropped", unit: "{span}", kind: "counter",
+		desc: "Spans dropped because the queue to the exporter was full"})
+)
+
 // allowlist is every name telemetry may send, one per line, sorted within its section: the file
 // testdata/allowlist.txt holds it.
 func allowlist() string {

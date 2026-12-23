@@ -23,6 +23,7 @@ type CreateSourceTodoOptions struct {
 
 // CreateSourceTodoWithOptions is CreateSourceTodo plus same-transaction legacy claiming. When PriorTodoID names a
 // deleted row, the claim is still committed and ErrSourceTodoLegacyMissing (ErrTodoNotFound) is returned afterwards.
+// On a deleted replay the returned row carries the claimed todo ID, which callers must keep returning to clients.
 func (d *DB) CreateSourceTodoWithOptions(ctx context.Context, scope, source, key string, row TodoRow,
 	opts CreateSourceTodoOptions) (out TodoRow, created bool, err error) {
 	if strings.TrimSpace(scope) == "" || strings.TrimSpace(source) == "" || strings.TrimSpace(key) == "" {
@@ -78,16 +79,19 @@ func (d *DB) CreateSourceTodoWithOptions(ctx context.Context, scope, source, key
 		}
 		existing, err := getTodo(ctx, tx, id, true)
 		if err != nil {
+			if errors.Is(err, ErrTodoNotFound) {
+				out = TodoRow{ID: id}
+			}
 			return err
 		}
 		out = *existing
 		return nil
 	})
 	if err != nil {
-		return TodoRow{}, false, err
+		return out, false, err
 	}
 	if claimedPriorMissing {
-		return TodoRow{}, false, ErrSourceTodoLegacyMissing
+		return TodoRow{ID: prior}, false, ErrSourceTodoLegacyMissing
 	}
 	return out, created, nil
 }

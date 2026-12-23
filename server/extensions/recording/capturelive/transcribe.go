@@ -292,6 +292,7 @@ func (lt *LiveTranscriber) handleFrame(frame wire.TranscriptionFrame) {
 		if frame.Start == nil || frame.Text == nil {
 			return
 		}
+		lt.s.setInterim(lt.id, *frame.Start, *frame.Text)
 		lt.s.broadcast(lt.id, feedEvent{Type: "interim", Start: *frame.Start, Text: *frame.Text})
 	case wire.TFSentence:
 		sg := liveSegmentFromFrame(frame)
@@ -399,6 +400,7 @@ func (s *Service) broadcast(id string, ev feedEvent) {
 		// emit below reports this event once for the whole broadcast.
 		_ = f.writeJSONFrame(ev)
 	}
+	s.emitToSubscribers(id, ev)
 	s.emitEventSink(id, ev)
 }
 
@@ -412,3 +414,114 @@ func encodeTimeline(v any) json.RawMessage {
 // transcribe_final.go; keep the import used here via the audio rate constant
 // mirror.
 var _ = livealgo.AudioRate
+
+// feedSubscription is one in-process subscriber to a recording's live events.
+type feedSubscription struct {
+	id string
+	fn func(FeedEvent)
+}
+
+// Subscribe registers fn for the recording's live events (line, interim,
+// problem, error). The returned function removes the subscription; it is safe
+// to call more than once. Callbacks run outside Service locks and must not
+// block for long.
+func (s *Service) Subscribe(id string, fn func(FeedEvent)) func() {
+	if fn == nil {
+		return func() {}
+	}
+	sub := &feedSubscription{id: id, fn: fn}
+	s.subMu.Lock()
+	if s.subs == nil {
+		s.subs = map[string]map[*feedSubscription]struct{}{}
+	}
+	if s.subs[id] == nil {
+		s.subs[id] = map[*feedSubscription]struct{}{}
+	}
+	s.subs[id][sub] = struct{}{}
+	s.subMu.Unlock()
+	return func() {
+		s.subMu.Lock()
+		if set := s.subs[id]; set != nil {
+			delete(set, sub)
+			if len(set) == 0 {
+				delete(s.subs, id)
+			}
+		}
+		s.subMu.Unlock()
+	}
+}
+
+func (s *Service) emitToSubscribers(id string, ev FeedEvent) {
+	s.subMu.RLock()
+	set := s.subs[id]
+	list := make([]*feedSubscription, 0, len(set))
+	for sub := range set {
+		list = append(list, sub)
+	}
+	s.subMu.RUnlock()
+	for _, sub := range list {
+		sub.fn(ev)
+	}
+}
+
+// liveInterimState is the latest caption of a recording being transcribed,
+// with the wall-clock time it arrived and a monotonic revision (milliseconds).
+type liveInterimState struct {
+	Start float64   `json:"start"`
+	Text  string    `json:"text"`
+	At    time.Time `json:"-"`
+	Rev   int64     `json:"-"`
+}
+
+// LiveInterim is the exported alias of the latest caption state.
+type LiveInterim = liveInterimState
+
+// Interim returns the recording's latest caption, or nil.
+func (s *Service) Interim(id string) *LiveInterim {
+	s.subMu.RLock()
+	st := s.interims[id]
+	s.subMu.RUnlock()
+	if st == nil {
+		return nil
+	}
+	cp := *st
+	return &cp
+}
+
+func (s *Service) setInterim(id string, start float64, text string) {
+	now := time.Now().UTC()
+	s.subMu.Lock()
+	prev := s.interims[id]
+	rev := now.UnixMilli()
+	if prev != nil && prev.Rev >= rev {
+		rev = prev.Rev + 1
+	}
+	s.interims[id] = &liveInterimState{Start: start, Text: text, At: now, Rev: rev}
+	s.subMu.Unlock()
+}
+
+// ClearInterim forgets the recording's latest caption (a speaking span opened,
+// the socket ended).
+func (s *Service) ClearInterim(id string) {
+	s.subMu.Lock()
+	delete(s.interims, id)
+	s.subMu.Unlock()
+}
+
+// IngestPhoneAudio forwards a durably stored phone PCM frame to the recording's
+// shared live transcription run. Persistent audio remains the source of truth;
+// transcription failures only degrade the live view.
+func (s *Service) IngestPhoneAudio(ctx context.Context, id string, pcm []byte) {
+	s.writeLiveAudio(ctx, id, pcm)
+}
+
+// Problem returns the recording's standing transcription problem, "" when none.
+func (s *Service) Problem(id string) string {
+	s.liveMu.Lock()
+	lt := s.liveRuns[id]
+	s.liveMu.Unlock()
+	if lt == nil {
+		return ""
+	}
+	return lt.Problem()
+}

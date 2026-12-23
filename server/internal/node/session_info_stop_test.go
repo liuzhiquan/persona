@@ -102,7 +102,7 @@ func TestSessionInfoCheckStopped(t *testing.T) {
 				}
 			}
 			n.rememberSessionProbeList(nil, true)
-			check(false)
+			check(ext != "")
 			alias := proto.Session{SessionID: "live"}
 			alias.SetAliases([]string{remoteRaw})
 			n.rememberSessionProbeList([]proto.Session{alias}, false)

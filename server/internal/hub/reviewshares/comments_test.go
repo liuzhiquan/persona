@@ -32,13 +32,6 @@ type commentHost struct {
 	Host
 }
 
-func (commentHost) SectionLabel(_ string, sectionKey, storedLabel, _ string) string {
-	if storedLabel != "" {
-		return storedLabel
-	}
-	return sectionKey
-}
-
 func TestOwnerReplyCommentValidatesExplicitSectionKey(t *testing.T) {
 	parent := db.ReviewComment{
 		ID:           "cmt_parent",

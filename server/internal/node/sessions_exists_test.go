@@ -36,10 +36,9 @@ func TestSessionsExistsMatchesFreshRuntimeAndHostAliases(t *testing.T) {
 }
 
 func TestSessionsExistsRegisteredWithoutRebuildingInventory(t *testing.T) {
-	n := &Node{}
 	row := proto.Session{SessionID: "listed"}
 	row.SetAliases([]string{"listed-alias"})
-	n.rememberSessionProbeList([]proto.Session{row}, false)
+	n := staleSessionProbeNode(row)
 	raw, err := n.handle(t.Context(), devicewire.MethodSessionsExists, json.RawMessage(`{"session_id":"listed-alias"}`))
 	if err != nil {
 		t.Fatal(err)
@@ -84,8 +83,9 @@ func freshSessionProbeNode() *Node {
 	return n
 }
 
-func staleSessionProbeNode() *Node {
-	n := freshSessionProbeNode()
+func staleSessionProbeNode(rows ...proto.Session) *Node {
+	n := &Node{}
+	n.rememberSessionProbeList(rows, false)
 	n.mu.Lock()
 	n.sessionProbeAt = time.Now().Add(-sessionProbeInventoryMaxAge - time.Second)
 	n.mu.Unlock()

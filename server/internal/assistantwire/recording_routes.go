@@ -75,9 +75,10 @@ var MigratableRecordingRoutes = slices.Concat(
 	[]string{RecordingAudioSocketRoute},
 )
 
-// MigratableRecordingRoute says whether a request is one of the recording module's transferable routes.
+// MigratableRecordingRoute says whether a request is one of the recording module's transferable routes. A resident
+// route (CoreReservedRecordingRoute) never is, though a business pattern such as PUT /{id} also matches its path.
 func MigratableRecordingRoute(method, path string) bool {
-	return extwire.MatchRoutePatterns(MigratableRecordingRoutes, method, path)
+	return !CoreReservedRecordingRoute(method, path) && extwire.MatchRoutePatterns(MigratableRecordingRoutes, method, path)
 }
 
 // literalRecordingRoutes are the transferable Core routes with no path parameter. The table is derived from the

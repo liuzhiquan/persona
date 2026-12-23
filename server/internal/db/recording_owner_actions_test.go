@@ -90,3 +90,31 @@ func TestRecordingOwnerActionConcurrentSingleConsumer(t *testing.T) {
 		t.Fatalf("successful consumers = %d, want exactly 1", got)
 	}
 }
+
+func TestRecordingOwnerActionRejectsUnknownPurpose(t *testing.T) {
+	d := open(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	action := RecordingOwnerAction{
+		RecordingID: "rec-1", Purpose: RecordingOwnerActionPurposeHandoff, MachineID: "m1", SessionID: "agent-1",
+		ApproverDevice: "phone-1", ExtensionKey: "storage-rec", Generation: "3", ExpiresAt: now.Add(5 * time.Minute),
+	}
+	invalid := action
+	invalid.Purpose = "other"
+	if err := d.PutOwnerActionGrant(ctx, "ref-invalid-purpose", invalid); err == nil {
+		t.Fatal("PutOwnerActionGrant accepted an unknown purpose")
+	}
+	if err := d.PutOwnerActionGrant(ctx, "ref-valid-purpose", action); err != nil {
+		t.Fatal(err)
+	}
+	_, err := d.ConsumeOwnerActionGrant(ctx, "ref-valid-purpose", "rec-1", "other", "m1", "agent-1",
+		"storage-rec", "3", now)
+	if !errors.Is(err, ErrRecordingOwnerActionInvalid) {
+		t.Fatalf("consume with unknown purpose err = %v, want invalid", err)
+	}
+	claim, err := d.ConsumeOwnerActionGrant(ctx, "ref-valid-purpose", "rec-1", RecordingOwnerActionPurposeHandoff,
+		"m1", "agent-1", "storage-rec", "3", now)
+	if err != nil || claim.ApproverDevice != "phone-1" {
+		t.Fatalf("valid consume after rejected purpose: %+v %v", claim, err)
+	}
+}

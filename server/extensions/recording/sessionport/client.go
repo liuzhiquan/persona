@@ -28,6 +28,7 @@ const (
 	pathGuestSetRoom     = "/session/guest/set-room"
 	pathGuestDrop        = "/session/guest/drop"
 	pathIsRoom           = "/session/room/is"
+	pathPolicySnapshot   = "/session/policy-snapshot"
 )
 
 const (
@@ -446,4 +447,52 @@ func (c *Client) IsRoom(session string) bool {
 		return false
 	}
 	return out.IsRoom
+}
+
+type policyGuardSnapshot struct {
+	QuietSeconds int  `json:"quiet_seconds"`
+	LimitSeconds int  `json:"limit_seconds"`
+	AutoEnd      bool `json:"auto_end"`
+}
+
+type policyDayStagingSnapshot struct {
+	UploadEnabled bool `json:"upload_enabled"`
+	WindowSeconds int  `json:"window_seconds"`
+}
+
+type policySessionRef struct {
+	MachineID string `json:"machine_id"`
+	SessionID string `json:"session_id"`
+}
+
+type policySnapshot struct {
+	Main               *policySessionRef        `json:"main,omitempty"`
+	Guard              policyGuardSnapshot      `json:"guard"`
+	DebugSpeakerImport bool                     `json:"debug_speaker_import"`
+	RoomReadPolicy     bool                     `json:"room_read_policy"`
+	Glossary           []string                 `json:"glossary"`
+	DayStaging         policyDayStagingSnapshot `json:"day_staging"`
+}
+
+// PolicySnapshot is the typed read of the owner policy the recording rules
+// need (fixed model slots, speaker import switch, day staging window, main
+// session and glossary).
+type PolicySnapshot = policySnapshot
+
+// PolicySessionRef is the main chat coordinate reported by the policy snapshot.
+type PolicySessionRef = policySessionRef
+
+// policySnapshotRequest is the bare host DomainRef (recording_id at the top
+// level); the host decoder rejects unknown fields such as a domain_ref wrapper.
+type policySnapshotRequest struct {
+	RecordingID string `json:"recording_id"`
+}
+
+// PolicySnapshot reads one consistent policy snapshot for recording id over
+// the private session UDS.
+func (c *Client) PolicySnapshot(ctx context.Context, id string) (PolicySnapshot, error) {
+	req := policySnapshotRequest{RecordingID: id}
+	var out PolicySnapshot
+	err := c.call(ctx, pathPolicySnapshot, req, &out)
+	return out, err
 }

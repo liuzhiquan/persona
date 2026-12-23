@@ -2,6 +2,7 @@
 // reused across ControlFloatBar, RegionEditorBody (Feed & Fullscreen Inspector), and RegionQuickPopover.
 import { t } from "../../../i18n";
 import { uIPlacementSlotID, type UIPlacementVisibility } from "../../../lib/ui-placements-wire";
+import { normalizeComposerSlot } from "../../chat/composer-layout/resolve";
 import type { WorkbenchRegionDef } from "../interface-layout-catalog";
 import type { ComposerDestination, ResolvedWorkbenchItem } from "../interface-layout-model";
 import { visibilityLabelFor, visibilityModesFor } from "./workbenchFormatters";
@@ -85,7 +86,13 @@ export function entryDestinationsFor(entry: ResolvedWorkbenchItem): ComposerDest
     !choices.visibilities || choices.visibilities.includes(vis);
   const destinations: ComposerDestination[] = [];
   if (allowVis("pinned")) {
-    if (choices.slots.includes(uIPlacementSlotID("in-composer"))) destinations.push("in-composer");
+    const hasLeft = choices.slots.includes(uIPlacementSlotID("in-composer-left"));
+    const hasRight = choices.slots.includes(uIPlacementSlotID("in-composer-right"));
+    if (hasLeft) destinations.push("in-composer-left");
+    if (hasRight) destinations.push("in-composer-right");
+    if (!hasLeft && !hasRight && choices.slots.includes(uIPlacementSlotID("in-composer"))) {
+      destinations.push("in-composer");
+    }
     if (choices.slots.includes(uIPlacementSlotID("bottom-bar"))) destinations.push("bottom-bar");
   }
   if (allowVis("more")) destinations.push("more");
@@ -96,11 +103,25 @@ export function entryDestinationsFor(entry: ResolvedWorkbenchItem): ComposerDest
 export function activeDestinationOf(entry: ResolvedWorkbenchItem): ComposerDestination {
   if (entry.visibility === "hidden") return "hidden";
   if (entry.visibility === "more") return "more";
-  return entry.slot === "bottom-bar" ? "bottom-bar" : "in-composer";
+  if (entry.slot === "bottom-bar") return "bottom-bar";
+  const hasLR = Boolean(
+    entry.entryChoices?.slots?.includes(uIPlacementSlotID("in-composer-left")) ||
+    entry.entryChoices?.slots?.includes(uIPlacementSlotID("in-composer-right")),
+  );
+  if (hasLR) {
+    if (entry.slot === "in-composer-left") return "in-composer-left";
+    if (entry.slot === "in-composer-right") return "in-composer-right";
+    return normalizeComposerSlot(entry.item.id, entry.slot);
+  }
+  return "in-composer";
 }
 
 export function destinationLabelFor(dest: ComposerDestination): string {
   switch (dest) {
+    case "in-composer-left":
+      return t("settings-ui-layout.dest_in_composer_left");
+    case "in-composer-right":
+      return t("settings-ui-layout.dest_in_composer_right");
     case "in-composer":
       return t("settings-ui-layout.dest_in_composer");
     case "bottom-bar":

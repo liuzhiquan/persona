@@ -22,6 +22,13 @@ func (s WriterSnapshot) Incomplete(latest uint64, listed *WriterSnapshot) bool {
 	return s.incomplete || s.scan == 0 && latest != 0 || listed != nil && *listed != s
 }
 
+// ReplacedBy reports a complete snapshot transition. A list built from the
+// older complete snapshot can be retried against the newer one. Incomplete
+// evidence remains a fail-closed condition and is never treated as a retry.
+func (s WriterSnapshot) ReplacedBy(next WriterSnapshot) bool {
+	return !s.incomplete && !next.incomplete && s.scan != next.scan
+}
+
 type WriterScan = writerScan
 type writerScan struct {
 	scan                    uint64

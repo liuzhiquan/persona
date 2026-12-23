@@ -13,6 +13,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 const (
@@ -86,6 +87,33 @@ func AllDispatchGuardTools() map[string]bool {
 		out[name] = true
 	}
 	return out
+}
+
+// FilterTools applies the effective denial set without modifying the offered catalog.
+func FilterTools(tools []proto.Tool, denied map[string]bool) []proto.Tool {
+	if len(denied) == 0 {
+		return tools
+	}
+	out := make([]proto.Tool, 0, len(tools))
+	for _, tool := range tools {
+		if !denied[tool.Name] {
+			out = append(out, tool)
+		}
+	}
+	return out
+}
+
+// CatalogCursor adds the effective denied names in stable order to the discovery cursor.
+func CatalogCursor(base string, denied map[string]bool) string {
+	if len(denied) == 0 {
+		return base
+	}
+	names := make([]string, 0, len(denied))
+	for name := range denied {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	return base + ":guard=" + strings.Join(names, ",")
 }
 
 // Denied returns the effective denial set for one conversation. valid is false when an enabled policy is invalid;

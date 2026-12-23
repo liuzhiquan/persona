@@ -164,7 +164,7 @@ import {
 } from "../../chat/conversation-header-placements";
 import { isPanelMenuItem } from "../../chat/fixed-chat-placements";
 import { projectConversationChrome } from "../../chat/conversation-chrome-placements";
-import { ComposerLayout, ComposerStatus } from "./composer-layout/host";
+import { ComposerBottomActionSlot, ComposerLayout, ComposerStatus } from "./composer-layout/host";
 import { resolveComposerLayout } from "../../chat/composer-layout/resolve";
 import { HEADER_SLOT, HEADER_SLOT_END, HEADER_SLOT_START } from "../../chat/header";
 import { AgentModelPill, AssistantModelPill, useAssistantTurnFix } from "../../chat/ModelPill";
@@ -1256,6 +1256,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   const workspaceCheckpointFork = assistantInfo?.workspace_checkpoint_rewind === true;
   const composerLayout = useMemo(() => resolveComposerLayout(publicPlacements, phoneViewport ? "compact" : "regular", isAssistantChat ? "assistant" : "agent"),
     [publicPlacements, phoneViewport, isAssistantChat]);
+  const bottomActionSlot = useState<HTMLElement | null>(null);
   // the replies' shell code blocks offer Put in terminal on a hub that opens My terminals, never to a read-only link;
   // the button checks the rest (docs/web/web.md "Put in terminal")
   const homeTerminals = useStore((s) => s.features.includes(HOME_FEATURE)) && !readOnlySession;
@@ -5827,6 +5828,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
           </Suspense>
         )}
         <ComposerLayout.Provider value={composerLayout}>
+        <ComposerBottomActionSlot.Provider value={bottomActionSlot}>
         <ComposerStatus.Provider value={(entry) => statusProps && <Suspense fallback={null}><AgentStatusLine {...statusProps} entry={entry} /></Suspense>}>
         {readOnlySession ? (
           <div role="status" data-readonly-session-composer className="flex flex-wrap items-center gap-x-2 gap-y-1.5 rounded-card bg-inset px-3 py-2 text-xs text-ink-2">
@@ -5897,9 +5899,10 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
         </ComposerStatus.Provider>
         {statusProps && (
           <Suspense fallback={null}>
-            <AgentStatusLine key={draftKey} {...statusProps} leading={showComposerControls && leading} trailing={showComposerControls && trailing} />
+            <AgentStatusLine key={draftKey} {...statusProps} leading={showComposerControls && leading} trailing={showComposerControls && trailing} hasAction={Boolean(showComposerControls && composerAction.action)} />
           </Suspense>
         )}
+        </ComposerBottomActionSlot.Provider>
         </ComposerLayout.Provider>
         </div>
       </div>

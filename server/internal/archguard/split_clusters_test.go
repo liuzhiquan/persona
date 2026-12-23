@@ -364,10 +364,9 @@ var movedClusters = []struct {
 	// match none of these names.
 	{"assistant", "assistant/urgentcall", []string{"urgent_call.go", "urgent_call_loop", "urgent_call_tool"}, nil},
 	// The agent naming component (#7891): the background pass, a requested name, the agent_autoname tool and its
-	// receipt, a desktop start's name and the ledger. agent_naming_settings.go (the settings' bounds) and
-	// agentnaming_wire.go are the root's side of that boundary and match none of these prefixes. Neither does a new
-	// root agent_naming_<x>.go: no prefix keeps it out while agent_naming_settings.go shares the stem, so only a name
-	// the component exports, declared again in the root, fails here.
+	// receipt, a desktop start's name and the ledger. The naming settings stay in profile.go and profile_write.go;
+	// kernel/assembly supplies the Host and registers the route. Neither does a new root agent_naming_<x>.go: no prefix
+	// keeps it out, so only a name the component exports, declared again in the root, fails here.
 	{"assistant", "assistant/agentnaming", []string{"agent_naming.go", "agent_naming_receipt", "agent_naming_request",
 		"agent_naming_tool", "desktop_start_naming"}, nil},
 	// The owner style component (#7891): the owner's own words as style samples for a reply draft and the outbound
@@ -406,8 +405,8 @@ var movedClusters = []struct {
 	// assistant/owndb (its row below), and the root's integration tests keep their files' names.
 	{"assistant", "assistant/searchindex", []string{"search_deleted", "search_index", "search_routes"}, nil},
 	// The main conversation's readiness (#7891): its steps, the probe and its target, the evidence of a reply, the
-	// record and its routes. readiness_wire.go (the Host, the main conversation as its machine lists it, and the
-	// forwarders profile.go and spawned.go call) is the root's side and matches none of these prefixes; the root's
+	// record and its routes. kernel/assembly supplies the Host and registers the routes; readinessMain stays in
+	// fleet_machines.go as the main conversation as its machine lists it, and matches none of these prefixes; the root's
 	// integration tests keep their files' names.
 	{"assistant", "assistant/readiness", []string{"readiness.go", "readiness_probe_target", "readiness_success"}, nil},
 	// The external sources (#7891): the bindings, their policies, routes and tools, the write's durable approval, and
@@ -436,9 +435,9 @@ var movedClusters = []struct {
 	// names.
 	{"assistant", "assistant/feed", []string{"feed_scope", "feed_pagination"}, nil},
 	// The fleet's live content (#7891): the Live Activity's content and the island's numbers, Persona Link's "Needs
-	// you" summary and the counts view's fill of the same agents. fleetlive_wire.go (the Host, the book of the counts
-	// view and the trays, and the forwarders task_close_work.go and fleet_sessions.go call) and fleet_snapshot.go (the
-	// session lists' report) stay in the root and match neither prefix; the root's integration tests keep their names.
+	// you" summary and the counts view's fill of the same agents. kernel/assembly supplies the Host; liveState and the
+	// counts/trays tellers stay in counts_view.go, and fleet_snapshot.go (the session lists' report) stays in the root
+	// and matches neither prefix; the root's integration tests keep their names.
 	{"assistant", "assistant/fleetlive", []string{"fleet_live", "fleet_attention"}, nil},
 	// The knowledge component's second move (#7891): the knowledge history import's layer, its tools and the module's
 	// host, and the remote knowledge folders' tools. knowledge_wire.go (the Host, with the day marks and the import's
@@ -642,9 +641,8 @@ var movedClusters = []struct {
 	// info_use.go (the uses of what was tagged) and the root's integration tests keep their files' names.
 	{"assistant", "assistant/infotag", []string{"info_tag"}, nil},
 	// The next-message suggestion (#7891): each session's suggestion after a turn, from the agent's final work report
-	// or the small model, and how the session lists show it. suggestnext_wire.go (the accessor, the Host and the
-	// forwarders fleet_sessions.go and service.go call) matches no prefix; the root's integration tests keep their
-	// file's name.
+	// or the small model, and how the session lists show it. kernel/assembly supplies the Host; the root calls the
+	// component directly from fleet_sessions.go and service.go, and its integration tests keep their file's name.
 	{"assistant", "assistant/suggestnext", []string{"suggest_next"}, nil},
 	// The supervision's routine digest policy (#7891, #24025; the first part of step 5 of the move plan on #19908): the
 	// settings that make the policy, the small model's fail-open urgency verdict, a to-do's P0 priority and when the
@@ -1422,6 +1420,13 @@ var movedClusters = []struct {
 	// exported aliases, so the automatic export cross-check locks the capitalized
 	// surface while lowercase root aliases keep call sites compiling.
 	{"hub", "hub/federation", nil, nil},
+	// Hub PR 6 (#34788, PR #39211): markdown section parsing and comment-label enrichment moved from
+	// review_sections.go into the nested hub/reviewshares/reviewsections leaf; neither the old file stem
+	// nor its helpers may flow back to the hub root.
+	{"hub", "hub/reviewshares/reviewsections", []string{"review_sections"}, []string{
+		"reviewSectionLabels", "enrichCommentsSectionLabels",
+		"parseReviewMarkdownBlocks", "resolveCommentSectionLabelFromBlocks",
+	}},
 }
 
 const clusterHint = "put the code in the subpackage instead (docs/server/architecture.md, tracking issue #7891)"

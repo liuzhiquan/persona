@@ -99,7 +99,7 @@ func TestDispatchStartsWithMatchingLocalTabAndSessionNames(t *testing.T) {
 	// A duplicate label gets a suffix from herdr. Inventory uses that actual label even after the manager restarts.
 	other := newServiceOn(t, f, st)
 	session := proto.Session{SessionID: "s1", Title: "Native prompt", TitleSource: proto.TitleSourcePrompt}
-	other.nameAgentRow("box", &session)
+	other.agentNaming().NameRow("box", &session)
 	if session.Title != "run-the-linux-tests-2" {
 		t.Fatalf("persisted session title = %q", session.Title)
 	}

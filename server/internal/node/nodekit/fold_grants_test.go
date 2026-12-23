@@ -146,6 +146,7 @@ func TestFoldGrantTablePersistenceAndRedLines(t *testing.T) {
 		"launcher_import", "skill_import",
 		"mail_set_password", "api_token_create", "oauth_login", "pin_verify", "otp_check", "createApiToken",
 		"vault_unlock", "alarm_disarm", "SECRET_RUN",
+		"unlockFrontDoor", "disarmHomeAlarm", "unLOCK",
 	}
 	for _, tool := range blocked {
 		g1.Grant("s1", tool)

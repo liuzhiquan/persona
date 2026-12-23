@@ -2,9 +2,11 @@ package models
 
 import (
 	"context"
+	"reflect"
 	"slices"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/devicelist"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -38,6 +40,75 @@ func nativeWrapperService(t *testing.T, managed ...StoredLauncher) *Component {
 		}
 	}
 	return s
+}
+
+type execDeclDeviceListHost struct {
+	Host
+	devices      []assistantwire.Device
+	cacheAllowed []bool
+	failLive     bool
+}
+
+func (h *execDeclDeviceListHost) DeviceList(ctx context.Context) []assistantwire.Device {
+	_, cacheAllowed := devicelist.LiveContext(ctx)
+	h.cacheAllowed = append(h.cacheAllowed, cacheAllowed)
+	if h.failLive && !cacheAllowed {
+		return nil
+	}
+	return h.devices
+}
+
+func TestExecDeclDeviceListReads(t *testing.T) {
+	ctx := devicelist.WithCachedDevices(t.Context())
+	baseline := nativeWrapperService(t)
+	devices := baseline.host.DeviceList(ctx)
+	baselineDecl := baseline.ExecDeclOf(ctx, true, "", devices)
+	for _, tc := range []struct {
+		name         string
+		cacheAllowed []bool
+	}{
+		{name: "warm", cacheAllowed: []bool{true}},
+		{name: "cold", cacheAllowed: []bool{false}},
+		{name: "preloaded"},
+		{name: "inheritance", cacheAllowed: []bool{true}},
+		{name: "empty", cacheAllowed: []bool{false, true}},
+		{name: "live read fails, cached inventory answers", cacheAllowed: []bool{false, true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := devicelist.WithCachedDevices(t.Context())
+			s := nativeWrapperService(t)
+			h := &execDeclDeviceListHost{Host: s.host, devices: devices}
+			want := baselineDecl
+			var preloaded []assistantwire.Device
+			switch tc.name {
+			case "warm":
+				s.ZshrcLaunchersLastSeen(ctx, devices...)
+			case "preloaded":
+				preloaded = devices
+			case "inheritance":
+				ctx = s.withInheritanceSnapshot(ctx)
+			case "empty":
+				h.devices = nil
+			case "live read fails, cached inventory answers":
+				h.failLive = true
+				// The failed live read left no launcher rows for the recovered devices.
+				baselineCtx := context.WithValue(ctx, inheritanceSnapshotKey{}, inheritanceSnapshot{})
+				want = baseline.ExecDeclOf(baselineCtx, true, "", devices)
+			}
+			s.host = h
+			got := s.ExecDeclOf(ctx, true, "", preloaded)
+			if !slices.Equal(h.cacheAllowed, tc.cacheAllowed) {
+				t.Errorf("DeviceList calls (cache allowed) = %v, want %v", h.cacheAllowed, tc.cacheAllowed)
+			}
+			if tc.name == "empty" {
+				if len(got.Machines) != 0 {
+					t.Errorf("machines = %v, want empty", got.Machines)
+				}
+			} else if !reflect.DeepEqual(got, want) {
+				t.Errorf("declaration differs from preloaded baseline:\n got %+v\nwant %+v", got, want)
+			}
+		})
+	}
 }
 
 // A computer whose own claude or codex is a wrapper that sets a Base URL still runs that runtime as it does by

@@ -57,7 +57,6 @@ type Gateway interface {
 	Admit(w http.ResponseWriter, r *http.Request, tokenHash string, now time.Time) (ipHash string, release func(), admitted bool)
 	InviteKey() []byte
 	CheckPasscode(encoded, password string) bool
-	SectionLabel(markdown, sectionKey, storedLabel, quoteText string) string
 	WakeDigest()
 }
 

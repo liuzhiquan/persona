@@ -8,11 +8,11 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
-	"github.com/nwverse/persona/server/internal/devices"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -39,21 +39,26 @@ func (seenPartHub) DeviceCall(_ context.Context, call assistant.DeviceCall) (jso
 	return json.Marshal(map[string]any{"sessions": []proto.Session{
 		{SessionID: "private", Title: "Private run", Cwd: identity.HealthDir("/home/owner"), Space: "health", State: proto.StateIdle},
 		{SessionID: "public", Title: "Public run", Cwd: "/work", State: proto.StateIdle},
+		{SessionID: "conv1", Title: "Chat", Assistant: true, State: proto.StateIdle},
 	}})
 }
 
 type seenPartEnv struct {
-	t   *testing.T
-	svc *assistant.Service
+	t     *testing.T
+	svc   *assistant.Service
+	store *seenPartStore
 }
 
 func newSeenPartEnv(t *testing.T) seenPartEnv {
 	t.Helper()
 	store := &seenPartStore{newPrereqTestStore()}
+	if err := store.PutSetting(t.Context(), "assistant", assistant.Settings{MachineID: "server"}); err != nil {
+		t.Fatal(err)
+	}
 	return seenPartEnv{t, assistant.New(assistant.Options{
-		ID: "assistant", Hub: seenPartHub{}, Devices: devices.New(devices.Options{}),
+		ID: "assistant", Hub: seenPartHub{},
 		Store: func() assistant.Store { return store }, Modules: []modapi.Module{},
-	})}
+	}), store}
 }
 
 func (e seenPartEnv) do(role, method, path, body, tag string) *httptest.ResponseRecorder {
@@ -193,12 +198,12 @@ func TestMovingATaskChangesTheTaskListValidators(t *testing.T) {
 	}
 }
 
-// An extension's token sees a subtask whose parent is hidden from it, but not the parent's id, in the list or the detail;
-// it is told a parent it may see (#39005).
-func TestExtensionIsNotToldAHiddenParent(t *testing.T) {
-	e := newSeenPartEnv(t)
-	hidden, shown := e.create("Private request"), e.create("Move house")
-	hiddenChild, shownChild := e.create("Buy the supplies"), e.create("Book the van")
+// subtasks are two tasks an extension is shown, each a subtask: one of a parent it is not shown, one of a parent it is.
+func (e seenPartEnv) subtasks() (hidden, hiddenChild, shown, shownChild string) {
+	t := e.t
+	t.Helper()
+	hidden, shown = e.create("Private request"), e.create("Move house")
+	hiddenChild, shownChild = e.create("Buy the supplies"), e.create("Book the van")
 	if _, err := e.svc.TodoLink(t.Context(), assistant.TodoLinkParams{TodoID: hidden, MachineID: "server", SessionID: "private",
 		Cwd: identity.HealthDir("/home/owner")}); err != nil {
 		t.Fatal(err)
@@ -206,6 +211,14 @@ func TestExtensionIsNotToldAHiddenParent(t *testing.T) {
 	for child, parent := range map[string]string{hiddenChild: hidden, shownChild: shown} {
 		e.must(http.MethodPatch, "/api/v1/todos/"+child, fmt.Sprintf(`{"part_of":%q}`, parent), nil)
 	}
+	return hidden, hiddenChild, shown, shownChild
+}
+
+// An extension's token sees a subtask whose parent is hidden from it, but not the parent's id, in the list or the detail;
+// it is told a parent it may see (#39005).
+func TestExtensionIsNotToldAHiddenParent(t *testing.T) {
+	e := newSeenPartEnv(t)
+	hidden, hiddenChild, shown, shownChild := e.subtasks()
 	owner := e.must(http.MethodGet, "/api/v1/tasks", "", nil)
 	if got := e.rowOf(owner, hiddenChild)["part_of"]; got != hidden {
 		t.Fatalf("the owner's row says part_of %v, want %s", got, hidden)
@@ -236,5 +249,78 @@ func TestExtensionIsNotToldAHiddenParent(t *testing.T) {
 	}
 	if strings.Contains(list.Body.String(), hidden) {
 		t.Errorf("the extension's list names the hidden parent: %s", list.Body)
+	}
+}
+
+// Every to-do row an extension reads carries part_of with a parent it is shown: the list, the single to-do, the replies
+// to its own writes, and a plan in a chat's feed with the copy its card keeps. The owner's app reads part_of on each.
+func TestExtensionRowsCarryPartOfWithAShownParent(t *testing.T) {
+	e := newSeenPartEnv(t)
+	parent, child, shown, shownChild := e.subtasks()
+	at := time.Date(2026, 12, 23, 9, 0, 0, 0, time.UTC)
+	tasks := fmt.Sprintf(`[{"title":"Supplies","todo_id":%q,"part_of":%q,"request_gate":%q},{"title":"Van","todo_id":%q,"part_of":%q}]`,
+		child, parent, parent, shownChild, shown)
+	e.store.plans["plan_1"] = db.TaskPlanRow{ID: "plan_1", Conversation: "conv1", State: "started", Tasks: json.RawMessage(tasks), CreatedAt: at, UpdatedAt: at}
+	e.store.feed = append(e.store.feed, db.FeedRow{ID: "feed_1", Conversation: "conv1", Kind: "plan", Ref: "plan_1", At: at,
+		Body: json.RawMessage(`{"plan":{"id":"plan_1","conversation":"conv1","state":"started","tasks":` + tasks + `}}`)})
+
+	type row map[string]any
+	of := func(rows []row, key, id string) any {
+		t.Helper()
+		for _, r := range rows {
+			if r[key] == id {
+				return r["part_of"]
+			}
+		}
+		t.Fatalf("no row for %s in %v", id, rows)
+		return nil
+	}
+	read := func(role, method, path, body string, out any) string {
+		t.Helper()
+		w := e.do(role, method, path, body, "")
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), out) != nil {
+			t.Fatalf("%s %s %s = %d: %s", role, method, path, w.Code, w.Body)
+		}
+		return w.Body.String()
+	}
+	for _, role := range []string{"full", "extension"} {
+		for id, want := range map[string]any{child: parent, shownChild: shown} {
+			if role == "extension" && id == child {
+				want = nil
+			}
+			var list struct{ Todos []row }
+			var item, edited, bound struct{ Todo row }
+			var feed struct {
+				Plans map[string]struct{ Tasks []row }
+				Items []struct {
+					Kind string
+					Body struct{ Plan struct{ Tasks []row } }
+				}
+			}
+			bodies := []string{
+				read(role, http.MethodGet, "/api/v1/todos", "", &list),
+				read(role, http.MethodGet, "/api/v1/todos/"+id, "", &item),
+				read(role, http.MethodPatch, "/api/v1/todos/"+id, `{"notes":"Checked by `+role+`"}`, &edited),
+				read(role, http.MethodPut, "/api/v1/todos/"+id+"/external-run", `{"source":"workflow","run_id":"run-`+role+id+`","status":"running","updated_at":"2026-12-23T09:00:00Z"}`, &bound),
+				read(role, http.MethodGet, "/api/v1/assistant/conversations/conv1/feed", "", &feed),
+			}
+			if len(feed.Items) != 1 || feed.Items[0].Kind != "plan" {
+				t.Fatalf("%s feed: %s", role, bodies[4])
+			}
+			for where, got := range map[string]any{
+				"list": of(list.Todos, "id", id), "single to-do": item.Todo["part_of"], "edit reply": edited.Todo["part_of"],
+				"external run reply": bound.Todo["part_of"], "feed plan": of(feed.Plans["plan_1"].Tasks, "todo_id", id),
+				"plan card": of(feed.Items[0].Body.Plan.Tasks, "todo_id", id),
+			} {
+				if got != want {
+					t.Errorf("%s, %s: part_of = %v, want %v", role, where, got, want)
+				}
+			}
+			for i, body := range bodies {
+				if role == "extension" && strings.Contains(body, parent) {
+					t.Errorf("extension answer %d carries %s: %s", i, parent, body)
+				}
+			}
+		}
 	}
 }

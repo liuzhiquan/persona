@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { t } from "../../i18n";
 import { loadOlderClosed } from "../../features/tasks/closed-history";
+import { resetRoster, setRoster } from "../../lib/managers";
 import { applyCompleteSessions, getState, refreshTodos, reset, updateTodoCache } from "../../lib/store";
 import type { Todo } from "../../lib/todos";
 import type { Session } from "../../lib/types";
@@ -73,6 +74,7 @@ describe("DerivedChatsPopover", () => {
     host.remove();
     anchor.remove();
     reset();
+    resetRoster();
   });
 
   const dialog = () => document.body.querySelector<HTMLElement>("[data-derived-chats]");
@@ -316,6 +318,29 @@ describe("DerivedChatsPopover", () => {
     expect(historyButton()).toBeNull();
     await act(async () => dialog()?.querySelector<HTMLButtonElement>("[data-derived-show-all]")?.click());
     expect(dialog()?.querySelector('[data-derived-todo="older-todo"]')).not.toBeNull();
+  });
+
+  it("uses the Core conversation filter when the legacy related-read flag is absent", async () => {
+    const conv = conversation("conv_target", "Target chat");
+    setRoster({
+      default: "assistant",
+      managers: [{
+        id: "assistant", name: "Assistant", online: true, tasks_contracts_v1: true,
+        tasks_conversation_filter_v1: true,
+      }],
+    });
+    getState().features = ["tasks_contracts_v1", "tasks_conversation_filter_v1"];
+    updateTodoCache(() => ({ closedCursors: closedCursor }));
+    api.mockResolvedValueOnce({ tasks: [{ id: "core-old", title: "Closed Core task", phase: "done", manager: "assistant", updated_at: date }], has_more: false });
+
+    await render(conv);
+
+    expect(api.mock.calls.map(([path]) => path)).toEqual([
+      "/tasks?related_conversation_id=conv_target&filter=closed&limit=50&include=owner_rows",
+    ]);
+    expect(historyButton()).toBeNull();
+    await act(async () => dialog()?.querySelector<HTMLButtonElement>("[data-derived-show-all]")?.click());
+    expect(dialog()?.querySelector('[data-derived-todo="core-old"]')).not.toBeNull();
   });
 
   describe("closeOnPointerLeave", () => {

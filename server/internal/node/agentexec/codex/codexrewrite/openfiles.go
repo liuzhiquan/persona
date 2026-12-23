@@ -1,13 +1,16 @@
 package codexrewrite
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -52,14 +55,18 @@ func ScanOpenRollouts(pids []int, windowsScan func() (map[int][]string, bool)) (
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	b, err := exec.CommandContext(ctx, "lsof", "-a", "-p", strings.Join(ids, ","), "-Fn").Output()
-	if err != nil && len(b) == 0 {
-		return out, false
-	}
+	cmd := exec.CommandContext(ctx, "lsof", "-a", "-p", strings.Join(ids, ","), "-Fn")
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	b, err := cmd.Output()
 	pid := 0
+	seen := map[int]bool{}
 	for _, line := range strings.Split(string(b), "\n") {
 		if strings.HasPrefix(line, "p") {
 			pid, _ = strconv.Atoi(line[1:])
+			if pid > 0 {
+				seen[pid] = true
+			}
 		}
 		if pid > 0 && strings.HasPrefix(line, "n") {
 			path := line[1:]
@@ -68,7 +75,49 @@ func ScanOpenRollouts(pids []int, windowsScan func() (map[int][]string, bool)) (
 			}
 		}
 	}
-	return out, err == nil
+	exitCode := 0
+	if err != nil {
+		exitCode = -1
+		var ee *exec.ExitError
+		if errors.As(err, &ee) {
+			exitCode = ee.ExitCode()
+		}
+	}
+	return out, lsofBatchComplete(ctx.Err(), exitCode, stderr.Bytes(), seen, ids, processAlive)
+}
+
+// lsofBatchComplete keeps a batch complete when its only failure is a PID that
+// exited between process discovery and lsof. A live PID omitted from lsof, or
+// any diagnostic output, remains an unknown writer state.
+func lsofBatchComplete(ctxErr error, exitCode int, stderr []byte, seen map[int]bool, ids []string, alive func(int) bool) bool {
+	if ctxErr != nil || exitCode == 0 {
+		return ctxErr == nil
+	}
+	if exitCode != 1 {
+		return false
+	}
+	if len(stderr) > 0 {
+		return false
+	}
+	for _, raw := range ids {
+		pid, _ := strconv.Atoi(raw)
+		if !seen[pid] && alive(pid) {
+			return false
+		}
+	}
+	return true
+}
+
+func processAlive(pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	p, err := os.FindProcess(pid)
+	if err != nil {
+		return false
+	}
+	err = p.Signal(syscall.Signal(0))
+	return err == nil || errors.Is(err, syscall.EPERM)
 }
 
 // CollectOpenThreads returns the set of Codex thread UUIDs held open under home

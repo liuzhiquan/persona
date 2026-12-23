@@ -22,6 +22,9 @@ type ParkWatchRow struct {
 	LeaseUntil  time.Time
 	Stopped     bool
 	WakeKey     string
+	// ClaimedNextAt is next_at as ClaimParkWatches leased the row. FinishParkWatch keeps a check queued meanwhile
+	// (ControlParkWatch moved next_at) instead of writing the finished check's schedule over it.
+	ClaimedNextAt time.Time
 }
 
 // ParkWatchCondition is the requested observation; defaults are fixed on admission.
@@ -115,15 +118,22 @@ func (d *DB) ClaimParkWatches(ctx context.Context, now time.Time) ([]ParkWatchRo
 		if err := rows.Scan(&r.TodoID, &r.ParkAt, &r.Machine, &r.Command, &r.Condition, &r.Observation, &r.Until, &r.NextAt, &r.LeaseUntil, &r.Stopped, &r.WakeKey); err != nil {
 			return nil, err
 		}
+		r.ClaimedNextAt = r.NextAt
 		out = append(out, r)
 	}
 	return out, rows.Err()
 }
 
-// FinishParkWatch rejects results from a retired lease or stopped job.
+// FinishParkWatch rejects results from a retired lease or stopped job. A check queued while the lease was held
+// (ControlParkWatch moved next_at away from r.ClaimedNextAt) keeps its earlier time rather than taking r.NextAt.
 func (d *DB) FinishParkWatch(ctx context.Context, r ParkWatchRow) (bool, error) {
-	tag, err := d.pool.Exec(ctx, `UPDATE park_watches SET observation=$4,next_at=$5,lease_until='epoch',wake_key=$6,stopped=$7
- WHERE todo_id=$1 AND park_at=$2 AND lease_until=$3 AND NOT stopped`, r.TodoID, r.ParkAt, r.LeaseUntil, r.Observation, r.NextAt, r.WakeKey, r.Stopped)
+	var claimed any // NULL, a row not from ClaimParkWatches: r.NextAt as before
+	if !r.ClaimedNextAt.IsZero() {
+		claimed = r.ClaimedNextAt
+	}
+	tag, err := d.pool.Exec(ctx, `UPDATE park_watches SET observation=$4,lease_until='epoch',wake_key=$6,stopped=$7,
+ next_at=CASE WHEN $8::timestamptz IS NOT NULL AND next_at IS DISTINCT FROM $8::timestamptz THEN LEAST(next_at,$5) ELSE $5 END
+ WHERE todo_id=$1 AND park_at=$2 AND lease_until=$3 AND NOT stopped`, r.TodoID, r.ParkAt, r.LeaseUntil, r.Observation, r.NextAt, r.WakeKey, r.Stopped, claimed)
 	return tag.RowsAffected() == 1, err
 }
 

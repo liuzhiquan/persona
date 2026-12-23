@@ -9,13 +9,6 @@ import (
 // Errors keep their Chinese Error() (logs, older paths) and read in a client's language when written to it; the ones
 // with detail still match their kind.
 func TestHTTPBErrorsLocalize(t *testing.T) {
-	err := adminPasswordProblem("short")
-	if err == nil || err.Error() != "密码至少 8 个字符" && err.Error() != i18n.T("", "hub-admin_auth.password_too_short", i18n.Args{"min": adminPasswordMin}) {
-		t.Fatalf("default: %v", err)
-	}
-	if got := i18n.Localize(err, i18n.En); got != i18n.T(i18n.En, "hub-admin_auth.password_too_short", i18n.Args{"min": adminPasswordMin}) || got == err.Error() {
-		t.Fatalf("en: %q", got)
-	}
 	if got := i18n.Localize(errDeleteUnknown, i18n.Ja); got != "そのセッションはありません" {
 		t.Fatalf("ja: %q", got)
 	}

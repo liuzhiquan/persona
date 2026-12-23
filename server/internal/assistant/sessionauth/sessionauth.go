@@ -23,10 +23,8 @@ const OriginMeeting = "meeting"
 // space so an older node's first assistant.context call never leaks the main chat's snapshot into a space
 // conversation (#17557). The zero Starts is ready to use.
 type Starts struct {
-	mu        sync.Mutex
-	machines  map[string]int
-	spaces    map[string]map[string]int
-	bySession map[[2]string]map[string]int
+	mu     sync.Mutex
+	starts map[string]map[*pendingStart]struct{}
 	// aside counts the manager's in-flight side-chat starts by source conversation, per machine. The side's runtime
 	// id is not known until its start answers, so the node's first tool discovery under it arrives before the origin
 	// book has that id (aside_policy.go).
@@ -35,60 +33,47 @@ type Starts struct {
 	pageRoutines PageRoutineStartBook
 }
 
-// Begin records an in-flight assistant start on canonical machine (optional space and pre-assigned sessionID)
-// and returns an idempotent release function.
-func (b *Starts) Begin(machine, space, sessionID string) func() {
+// StartCatalog holds the manager's facts about a start for tool listing.
+type StartCatalog struct {
+	space, origin  string
+	owner, outward bool
+}
+
+// NewStartCatalog records the listing facts known before a conversation starts.
+func NewStartCatalog(space, origin string, owner, outward bool) StartCatalog {
+	return StartCatalog{space: space, origin: origin, owner: owner, outward: outward}
+}
+
+func (c StartCatalog) Space() string  { return c.space }
+func (c StartCatalog) Origin() string { return c.origin }
+func (c StartCatalog) Owner() bool    { return c.owner }
+func (c StartCatalog) Outward() bool  { return c.outward }
+
+type pendingStart struct {
+	session string
+	catalog StartCatalog
+}
+
+// Begin records an in-flight assistant start on canonical machine, with an optional preassigned sessionID.
+// It returns an idempotent release function.
+func (b *Starts) Begin(machine, sessionID string, catalog StartCatalog) func() {
+	start := &pendingStart{session: sessionID, catalog: catalog}
 	b.mu.Lock()
-	if b.machines == nil {
-		b.machines = map[string]int{}
+	if b.starts == nil {
+		b.starts = make(map[string]map[*pendingStart]struct{})
 	}
-	b.machines[machine]++
-	if b.spaces == nil {
-		b.spaces = map[string]map[string]int{}
+	if b.starts[machine] == nil {
+		b.starts[machine] = make(map[*pendingStart]struct{})
 	}
-	if b.spaces[machine] == nil {
-		b.spaces[machine] = map[string]int{}
-	}
-	b.spaces[machine][space]++
-	var sk [2]string
-	if sessionID != "" {
-		sk = [2]string{machine, sessionID}
-		if b.bySession == nil {
-			b.bySession = map[[2]string]map[string]int{}
-		}
-		if b.bySession[sk] == nil {
-			b.bySession[sk] = map[string]int{}
-		}
-		b.bySession[sk][space]++
-	}
+	b.starts[machine][start] = struct{}{}
 	b.mu.Unlock()
 	var once sync.Once
 	return func() {
 		once.Do(func() {
 			b.mu.Lock()
-			b.machines[machine]--
-			if b.machines[machine] == 0 {
-				delete(b.machines, machine)
-			}
-			if m := b.spaces[machine]; m != nil {
-				m[space]--
-				if m[space] == 0 {
-					delete(m, space)
-				}
-				if len(m) == 0 {
-					delete(b.spaces, machine)
-				}
-			}
-			if sessionID != "" {
-				if m := b.bySession[sk]; m != nil {
-					m[space]--
-					if m[space] == 0 {
-						delete(m, space)
-					}
-					if len(m) == 0 {
-						delete(b.bySession, sk)
-					}
-				}
+			delete(b.starts[machine], start)
+			if len(b.starts[machine]) == 0 {
+				delete(b.starts, machine)
 			}
 			b.mu.Unlock()
 		})
@@ -108,7 +93,7 @@ func (b *Starts) Count(machine string) int {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.machines[machine]
+	return len(b.starts[machine])
 }
 
 // BeginAside records an in-flight manager-started side chat of parent on canonical machine and returns an idempotent
@@ -187,25 +172,55 @@ func (b *Starts) Space(machine, sessionID string) (space string, known, ambiguou
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if sessionID != "" {
-		if m := b.bySession[[2]string{machine, sessionID}]; len(m) == 1 {
-			for sp := range m {
-				return sp, true, false
+	// As before, exact matches take precedence over the machine-wide fallback.
+	matched := false
+	for start := range b.starts[machine] {
+		if sessionID != "" && start.session == sessionID {
+			if matched && space != start.catalog.space {
+				return "", false, true
 			}
-		} else if len(m) > 1 {
+			space, matched = start.catalog.space, true
+		}
+	}
+	if matched {
+		return space, true, false
+	}
+	for start := range b.starts[machine] {
+		if known && space != start.catalog.space {
 			return "", false, true
 		}
+		space, known = start.catalog.space, true
 	}
-	m := b.spaces[machine]
-	if len(m) == 0 {
-		return "", false, false
+	return space, known, false
+}
+
+// Catalog reports the listing facts of a uniquely identified start. An exact, unique session ID wins.
+// A runtime-chosen ID can use the sole start on its machine. Pending with no known facts means the catalog
+// must withhold tools that need a known origin.
+func (b *Starts) Catalog(machine, sessionID string) (catalog StartCatalog, known, pending bool) {
+	if machine == "" || sessionID == "" {
+		return StartCatalog{}, false, false
 	}
-	if len(m) == 1 {
-		for sp := range m {
-			return sp, true, false
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	starts := b.starts[machine]
+	var match *pendingStart
+	for start := range starts {
+		pending = pending || start.session == ""
+		if start.session == sessionID || start.session == "" && len(starts) == 1 {
+			if match != nil {
+				return StartCatalog{}, false, true
+			}
+			match = start
 		}
 	}
-	return "", false, true
+	if match == nil {
+		return StartCatalog{}, false, pending
+	}
+	if match.catalog.origin == "" {
+		return StartCatalog{}, false, true
+	}
+	return match.catalog, true, true
 }
 
 // IsMeetingRoomCwd reports whether cwd is a meeting room conversation's working directory (<state dir>/guest-meeting/<id>).

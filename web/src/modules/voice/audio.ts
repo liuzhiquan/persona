@@ -178,7 +178,7 @@ export class BrowserVoiceAudio implements VoiceAudio {
     if (this.stopped || !samples.length) return;
     if (!this.inReply) {
       this.enqueue(samples, rate, stamp);
-      this.watchDrain();
+      this.watchPlayback();
       return;
     }
     // Inside an open reply: while audio is still playing and nothing is waiting, append straight behind it (or at its
@@ -187,7 +187,7 @@ export class BrowserVoiceAudio implements VoiceAudio {
     const now = this.player.currentTime;
     if (this.held.length === 0 && (this.next > now || this.anchoredStart(stamp, now) !== null)) {
       this.enqueue(samples, rate, stamp);
-      this.watchDrain();
+      this.watchPlayback();
       return;
     }
     this.held.push({ samples, rate, stamp });
@@ -229,13 +229,8 @@ export class BrowserVoiceAudio implements VoiceAudio {
   /** Marks a protocol-2 reply boundary (`reply{start}` / `reply{end}`): opens jitter buffering, or drains held audio at once. */
   reply(open: boolean): void {
     if (this.stopped) return;
-    if (open) {
-      if (this.held.length > 0) this.flushHeld();
-      this.inReply = true;
-    } else {
-      this.inReply = false;
-      this.flushHeld();
-    }
+    this.inReply = open;
+    this.flushHeld();
   }
 
   clear(): void {
@@ -367,10 +362,6 @@ export class BrowserVoiceAudio implements VoiceAudio {
     } else {
       this.lastMark = null;
     }
-    if (!this.playing) {
-      this.playing = true;
-      this.onEvent({ kind: "playing", on: true });
-    }
   }
 
   private flushHeld(): void {
@@ -381,7 +372,7 @@ export class BrowserVoiceAudio implements VoiceAudio {
     this.held = [];
     this.heldSeconds = 0;
     for (const chunk of chunks) this.enqueue(chunk.samples, chunk.rate, chunk.stamp);
-    this.watchDrain();
+    this.watchPlayback();
   }
 
   private dropHeld(): void {
@@ -392,17 +383,23 @@ export class BrowserVoiceAudio implements VoiceAudio {
     this.inReply = false;
   }
 
-  /** "playing" off once the queue has played out. */
-  private watchDrain(): void {
+  /** Announce playback after scheduling a batch and turn it off once the queue drains. */
+  private watchPlayback(): void {
     clearTimeout(this.drainTimer);
     const generation = this.generation;
     const left = Math.max(0, (this.next - this.player.currentTime) * 1000) + DRAIN_GRACE_MS;
     this.drainTimer = setTimeout(() => {
       if (generation !== this.generation || this.stopped) return;
-      if (this.player.currentTime < this.next) return this.watchDrain();
+      if (this.player.currentTime < this.next) return this.watchPlayback();
       this.playing = false;
       this.onEvent({ kind: "playing", on: false });
     }, left);
+    // A listener can synchronously interrupt on "playing". Finish scheduling the entire
+    // batch first so clear() can cancel every source and its timer in one go.
+    if (!this.playing) {
+      this.playing = true;
+      this.onEvent({ kind: "playing", on: true });
+    }
   }
 }
 

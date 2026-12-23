@@ -2193,7 +2193,8 @@ extensions configured in `manager.json`, and `trust: owner` extensions included 
   computer (#12216): 404 `machine_not_found` for a computer that is not one of the hub's, 503 `machine_offline` with
   `Retry-After` for one that is off now, and on one that is on 409 `agent_not_listed`, with `Retry-After` (an Agent
   just started is answered before its computer lists it, so try again). Every to-do it is shown reads as a device reads it,
-  and the list's `counts` are a device's, which count, as numbers, the to-dos it is not shown too. What told a to-do's history stays: a run's link keeps a directory in the
+  with `part_of` only when it is shown that to-do too (in the list, the single to-do, the replies to its own writes, the
+  Core task reads and the plans of a chat's feed), and the list's `counts` are a device's, which count, as numbers, the to-dos it is not shown too. What told a to-do's history stays: a run's link keeps a directory in the
   space when the run's shell leaves it, and a space's unlink, move or void releases such a link rather than delete it.
   Such a task's outcome is not written into a knowledge-base project's timeline or worker memory (`memory.jsonl`) either, where `kb.read` would read it:
   one that only cannot be told yet waits, is written once the task is told outside the space and is

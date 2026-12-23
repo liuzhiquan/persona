@@ -369,6 +369,9 @@ type Store struct {
 	archiveClosed bool                       // under mu, after the manager starts releasing the data directory
 	// search is the search index over the files (search_index.go): its own locks, leaves.
 	search searchIndex
+	// searchGate bounds concurrent foreground scans across every Engine over this Store (settings changes build a
+	// new Engine), and records the latest search for background yielding. Allocated on first use.
+	searchGate atomic.Pointer[searchGate]
 	// commStyle caches chat and person IDs that hold a non-empty communication_style (communication_style.go): leaf locks.
 	commStyle commStyleIndex
 	// indexMu serializes atomic updates to INDEX.md (catalog_index.go): leaf lock.

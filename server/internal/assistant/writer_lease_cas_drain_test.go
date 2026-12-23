@@ -847,7 +847,7 @@ func TestShutdownDrainWaitsForSuperviseParkWatchAndNotifications(t *testing.T) {
 	s.supervise.timer = time.AfterFunc(time.Hour, func() { timerFired = true })
 	s.supervise.mu.Unlock()
 	s.supervise.digestMu.Lock()
-	s.parkWatchSweep.Lock()
+	s.parkWatchSweep.Request() // held, as by a running sweep
 	s.notifs.deliveryWG.Add(1)
 
 	drained := make(chan bool, 1)
@@ -861,7 +861,7 @@ func TestShutdownDrainWaitsForSuperviseParkWatchAndNotifications(t *testing.T) {
 	s.startParkWatchSweep(t.Context(), time.Now())
 
 	s.supervise.digestMu.Unlock()
-	s.parkWatchSweep.Unlock()
+	s.parkWatchSweep.Next(func() bool { return true }) // that sweep ends; stopping, it does not go round again
 	s.notifs.deliveryWG.Done()
 	select {
 	case ok := <-drained:

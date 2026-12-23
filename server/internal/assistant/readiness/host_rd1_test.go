@@ -40,7 +40,7 @@ import (
 // and the models behind it; they run on hostRD1 instead, so a change to the readiness runs them without compiling the
 // root.
 //
-// Each Host method answers what the root's (readiness_wire.go's readinessHost, models_wire.go's modelsHost) answers
+// Each Host method answers what the root's assembly readiness Host and models_wire.go's modelsHost answer
 // for that Service, and the hub keeps the fake hub's field names, so the moved tests set and read them as they did.
 // Both Hosts are embedded nil, deeper than the hub's FakeBase, and only what these tests reach is answered: a method
 // that neither these types nor the FakeBase answer panics instead of answering a guess (SendModel, the send path's
@@ -414,7 +414,7 @@ func (h *hostRD1) profileChanged(context.Context) {
 	h.models.InvalidateLauncherListCache("")
 }
 
-// The readiness's Host, as readiness_wire.go's readinessHost answers it.
+// The readiness's Host, as the assembly readiness Host answers it.
 
 // HistoryTimeout is the root's historyTimeout (fleet_ix.go), which no moved test shortens.
 func (h *hostRD1) HistoryTimeout() time.Duration { return 5 * time.Second }
@@ -437,7 +437,7 @@ func (h *hostRD1) MainLauncherNow(ctx context.Context) string {
 	return strings.TrimPrefix(binding.Provider, "launcher.")
 }
 
-// MainSession is the root's readinessMain (readiness_wire.go) for a Service with no fleet: the main conversation as
+// MainSession is the root's readinessMain (fleet_machines.go) for a Service with no fleet: the main conversation as
 // its machine's sessions.list has it, its turn error read off its last words and coded. With no fleet there are no
 // upstream marks, so putUpstreamTurn changes nothing.
 func (h *hostRD1) MainSession(ctx context.Context, machine, main string) (proto.Session, bool) {

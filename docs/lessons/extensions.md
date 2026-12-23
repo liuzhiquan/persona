@@ -330,7 +330,9 @@ already rang. Do not infer ownership of an old call without a receipt from a mat
 ## Credential action names
 
 - `connectorwire.SensitiveWriteName` reads camelCase words (`createApiToken` is create, api, token): hand it the name as
-  it came, never a lowercased or otherwise normalized copy. Test every exit with the same table,
+  it came, never a lowercased or otherwise normalized copy. If the usual split finds no match, the credential check
+  also tries boundaries like the one before `Token` in `createOAuth2Token`. Other callers use the usual
+  `ActionWords` split, which keeps `2FA` together. Test every exit with the same table,
   `server/internal/connectorwire/testdata/credential_names.json` (snake_case, camelCase, MCP-namespaced names), in the
   form that exit is given the name.
 

@@ -118,8 +118,10 @@ type Component struct {
 	// it, and their handlers read Full and BodyError from it. nil until Module.Register runs.
 	kernel *seam.Kernel
 	kb     kbState
-	kbDisk kbDiskUse
-	outage kbOutage
+	// kbPressure decides when background scans and heavy lanes yield to the foreground (kb_backpressure.go).
+	kbPressure kbPressureGate
+	kbDisk     kbDiskUse
+	outage     kbOutage
 	// ui is the trusted history driver (knowledge_ui.go): nil without the module, set once by
 	// LoadUI as the assistant starts, before its loops run, so it is read without a lock; a test that sets it runs no
 	// loop that reads it.
@@ -137,6 +139,7 @@ type Component struct {
 // New is the knowledge base kept as o says (Dir "": none) on h; it opens when it is first needed (Get).
 func New(h Host, o Options) *Component {
 	c := &Component{host: h}
+	c.kbPressure.sample = c.readKBResources
 	c.kb.kick = make(chan struct{}, 1)
 	c.kb.wake = make(chan struct{}, 1)
 	c.kbHistoryInit()

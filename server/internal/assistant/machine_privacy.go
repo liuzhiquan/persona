@@ -17,20 +17,11 @@ func (s *Service) sameMachine(a, b string) bool {
 }
 
 func (s *Service) beginAssistantStartSpace(machine, space, sessionID string) func() {
-	if s.devs != nil {
-		machine = s.devs.Canonical(machine)
-	}
-	return s.startingAssistants.Begin(machine, space, sessionID)
+	return s.startingAssistants.Begin(s.canonical(machine), sessionID, sessionauth.NewStartCatalog(space, "", false, false))
 }
 
 func (s *Service) startingSpace(machine, sessionID string) (space string, known, ambiguous bool) {
-	if machine == "" {
-		return "", false, false
-	}
-	if s.devs != nil {
-		machine = s.devs.Canonical(machine)
-	}
-	return s.startingAssistants.Space(machine, sessionID)
+	return s.startingAssistants.Space(s.canonical(machine), sessionID)
 }
 
 func (s *Service) startedAssistantOn(ctx context.Context, machine, session string) bool {

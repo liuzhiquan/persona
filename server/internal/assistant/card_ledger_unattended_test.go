@@ -61,17 +61,6 @@ func TestUnattendedHandedOutTasksGoToTheMainConversation(t *testing.T) {
 	}
 }
 
-// Past unattendedListed tasks, the rest are counted, not named.
-func TestUnattendedReportNamesTheFirstTen(t *testing.T) {
-	var list []Todo
-	for i := range unattendedListed + 3 {
-		list = append(list, Todo{ID: fmt.Sprintf("t%d", i), Title: "task", Origin: "lead1"})
-	}
-	r := unattendedReport(list, nil)
-	if !strings.Contains(r, "\n- and 3 more") || strings.Contains(r, "t10 ") {
-		t.Fatalf("report:\n%s", r)
-	}
-}
 func TestUnattendedReportSplitsOwnerlessFromQueued(t *testing.T) {
 	s, _ := newQuietService(t)
 	ctx := context.Background()

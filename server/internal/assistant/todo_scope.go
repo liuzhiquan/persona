@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	taskview "github.com/nwverse/persona/server/internal/assistant/task/projection"
 	"github.com/nwverse/persona/server/internal/assistant/todo/timeline/timelinewire"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -27,7 +28,7 @@ import (
 // events wait, its routes answer 503 to be tried again and the list leaves it out marked partial, so an extension that
 // mirrors the to-dos does not take it for one deleted (#12216); a store that cannot tell answers 503. A to-do is
 // hidden with any of its steps, whose asks and line its row's view carries, and with any to-do on its brief, whose log
-// and lineage its row carries, so every row an extension is shown is a device's, byte for byte; the list's counts are
+// and lineage its row carries, so every row an extension is shown is a device's but for what forExtension leaves out; the list's counts are
 // a device's. Nor can an extension take a run in the space, or one off a to-do it is not shown, onto one of its own
 // (todoTakeRefused), and what told a to-do's history stays: a link keeps a directory in the space
 // (writeTodoAgentLink), and a space's unlink, move or void releases such a link rather than delete it, in the same
@@ -394,20 +395,36 @@ func (s *Service) extensionRows(ctx context.Context, list []listedTodo, p todoPr
 		case v == todoUntold:
 			partial = true
 		default:
-			t.DecisionLater = nil
-			t.EffectiveDirectionID, t.EffectiveDirectionName = "", "" // extensions never receive the owner's direction topology
-			if t.Ask != nil {
-				ask := *t.Ask            // copy: Ask is a pointer into the shared read snapshot
-				ask.AskConversation = "" // web-only home hint; extensions keep the ask itself, not the owner's session id
-				t.Ask = &ask
-			}
-			out = append(out, t)
+			out = append(out, t.forExtension(func(id string) bool { v, decided := verdicts[id]; return decided && v == todoShown }))
 		}
 	}
 	if partial && storeErr != nil {
 		return nil, false, storeErr
 	}
 	return out, partial, nil
+}
+
+// forExtension is row t as an extension's token is shown it: without the owner's deferral and direction topology, and
+// with part_of only for a parent shown says it is shown.
+func (t listedTodo) forExtension(shown func(string) bool) listedTodo {
+	t.DecisionLater = nil
+	taskview.KeepShown(shown, &t.PartOf)
+	t.EffectiveDirectionID, t.EffectiveDirectionName = "", ""
+	if t.Ask != nil {
+		ask := *t.Ask            // copy: Ask is a pointer into the shared read snapshot
+		ask.AskConversation = "" // web-only home hint; extensions keep the ask itself, not the owner's session id
+		t.Ask = &ask
+	}
+	return t
+}
+
+// writtenTodo is to-do t as the reply of a write by r's caller carries it: an extension's token gets part_of only for a
+// parent it is shown.
+func (s *Service) writtenTodo(r *http.Request, t Todo) Todo {
+	if r.Header.Get(RoleHeader) == roleExtension {
+		taskview.KeepShown(func(id string) bool { return !s.todosHidden(r.Context(), []string{id}, nil)[id] }, &t.PartOf)
+	}
+	return t
 }
 
 // writeTodoScopeRefusal writes an extension's refusal for a non-shown to-do verdict and reports whether it wrote one.

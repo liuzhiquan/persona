@@ -62,6 +62,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/ownconfig"
 	"github.com/nwverse/persona/server/internal/assistant/ownerstyle"
 	"github.com/nwverse/persona/server/internal/assistant/ownerwords/source"
+	"github.com/nwverse/persona/server/internal/assistant/parkwatch"
 	"github.com/nwverse/persona/server/internal/assistant/phonetools"
 	"github.com/nwverse/persona/server/internal/assistant/promisecheck"
 	"github.com/nwverse/persona/server/internal/assistant/promisecheck/promisecheckadapt"
@@ -83,6 +84,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/sessionauth"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistant/setuproutes"
+	"github.com/nwverse/persona/server/internal/assistant/suggestnext"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistant/swarmboard"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp/roundbind"
@@ -192,7 +194,7 @@ type Options struct {
 
 // Service is the assistant. It implements Handler.
 type Service struct {
-	parkWatchSweep        sync.Mutex
+	parkWatchSweep        parkwatch.SweepGate
 	agentWaitSweep        sync.Mutex
 	agentWaitWg           sync.WaitGroup
 	agentWaitWakeLocks    sync.Map // todoID + NUL + review time: one delivery attempt per wait round
@@ -431,37 +433,37 @@ type Service struct {
 	// interrupts: the interrupted receipts re-sent when their tasks change (interruptions.go).
 	interrupts interruptBook
 
-	titles           titleBook                     // titles.go
-	extEvents        extEventBook                  // extension_event.go
-	phoneKept        phonetools.Cache              // fleet_tools.go: the phone's tools as the hub last listed them
-	agentNames       agentNamingRef                // agentnaming_wire.go: the naming component, made at its first use
-	taskActivity     taskActivityBook              // task_close_activity.go: owner input/view activity, not read receipts
-	taskCloseStops   taskCloseStopBook             // tasks_close_stops.go: stopped Agents of completed tasks
-	spawnedDone      spawnedDoneBook               // tasks_spawned_close.go: completed task_spawn sessions on open to-dos
-	prefs            settingsBook                  // profile.go
-	guard            dispatchGuardBook             // dispatch_guard.go
-	main             mainBook                      // start.go
-	mainAutoCompact  maincompact.Book              // main_auto_compact.go
-	archived         archiveBook                   // conversations.go
-	tags             convtags.Book[storedSettings] // conversation_tags.go
-	directionFilings directionSessionsBook         // direction_sessions.go
-	origins          originBook                    // origins.go
-	guests           guestBook                     // guest.go
-	relays           relayBook                     // conversations.go
-	quietMessages    keptwatch.RateBook            // quiet_messages.go: external quiet note rate limiting
-	eventLaunches    sync.Map                      // event ID to systemEventLaunchWait
-	chatReplies      chatReplyBook                 // chat_reply.go: what conversations that wrote as the user were told of the chats
-	undelivered      undeliveredSide               // undelivered_wire.go: the owner's messages that could not go in (assistant/undelivered)
-	quotes           quoteBook                     // relay_quote.go: the owner's messages relays carried, verified
-	handovers        relayfold.HandoverBook        // the owner's words handed to and from a direction's lead
-	avail            availBook                     // availability_wire.go: the rounds the manager saw, and the component
-	quiet            quietBook                     // quiet.go
-	supervise        superviseBook                 // supervise_signals.go
-	stuck            stuckBook                     // stuck_watch.go
-	preempt          preemptBook                   // owner_preempt.go
-	tbriefs          taskBriefBook                 // task_brief.go
-	handoffs         todoHandoffRecordStore        // test store, used only when the manager has no database
-	search           searchIndexRef                // searchindex_wire.go: the chat search index (internal/assistant/searchindex)
+	titles           titleBook                             // titles.go
+	extEvents        extEventBook                          // extension_event.go
+	phoneKept        phonetools.Cache                      // fleet_tools.go: the phone's tools as the hub last listed them
+	agentNames       atomic.Pointer[agentnaming.Component] // agent naming, made at first use
+	taskActivity     taskActivityBook                      // task_close_activity.go: owner input/view activity, not read receipts
+	taskCloseStops   taskCloseStopBook                     // tasks_close_stops.go: stopped Agents of completed tasks
+	spawnedDone      spawnedDoneBook                       // tasks_spawned_close.go: completed task_spawn sessions on open to-dos
+	prefs            settingsBook                          // profile.go
+	guard            dispatchGuardBook                     // dispatch_guard.go
+	main             mainBook                              // start.go
+	mainAutoCompact  maincompact.Book                      // main_auto_compact.go
+	archived         archiveBook                           // conversations.go
+	tags             convtags.Book[storedSettings]         // conversation_tags.go
+	directionFilings directionSessionsBook                 // direction_sessions.go
+	origins          originBook                            // origins.go
+	guests           guestBook                             // guest.go
+	relays           relayBook                             // conversations.go
+	quietMessages    keptwatch.RateBook                    // quiet_messages.go: external quiet note rate limiting
+	eventLaunches    sync.Map                              // event ID to systemEventLaunchWait
+	chatReplies      chatReplyBook                         // chat_reply.go: what conversations that wrote as the user were told of the chats
+	undelivered      undeliveredSide                       // undelivered_wire.go: the owner's messages that could not go in (assistant/undelivered)
+	quotes           quoteBook                             // relay_quote.go: the owner's messages relays carried, verified
+	handovers        relayfold.HandoverBook                // the owner's words handed to and from a direction's lead
+	avail            availBook                             // availability_wire.go: the rounds the manager saw, and the component
+	quiet            quietBook                             // quiet.go
+	supervise        superviseBook                         // supervise_signals.go
+	stuck            stuckBook                             // stuck_watch.go
+	preempt          preemptBook                           // owner_preempt.go
+	tbriefs          taskBriefBook                         // task_brief.go
+	handoffs         todoHandoffRecordStore                // test store, used only when the manager has no database
+	search           searchIndexRef                        // searchindex_wire.go: the chat search index (internal/assistant/searchindex)
 	// knowledge is the knowledge base (internal/assistant/knowledge; knowledge_wire.go). Only New builds one, and
 	// only through it is a Service's knowledge base reachable: a test that builds a zero-value Service{} and takes a
 	// path that reads the knowledge base (any kbGet, kbDir or kbWritable caller) wraps it in withKnowledge first
@@ -572,15 +574,15 @@ type Service struct {
 	devicesList   *devicelist.Cache[devicesListReply]
 	mcpWaits      mcpwaitreport.Calls // live opted-in mcp.call requests, by their validated call id
 	agentArchives agentArchiveBook
-	spaceCloses   spaceCloseBook            // close a space's previews and undos (space_close.go)
-	orphans       orphanBook                // tasks_orphan.go: the open to-dos nobody works on
-	agentNative   agentNativeBook           // the tools' own archives (agent_archive_native.go)
-	switchQ       switchQueue               // agents_switch's switches waiting for their agents' turns to end (internal/assistant/agentswitch)
-	fleet         fleetBook                 // what comes from the nodes (fleet.go)
-	convAttention convAttentionComponentRef // the main conversation's silent-round unread cache (convattention_wire.go)
-	nextSug       suggestNextRef            // the hub-made next-message suggestions (suggestnext_wire.go)
-	askUp         escalationBook            // cards that reached the user through an escalation (ask_route.go), under fleet.mu
-	qTimeout      cardpolicy.Book           // due questions left waiting for the owner (ask_timeout.go)
+	spaceCloses   spaceCloseBook                        // close a space's previews and undos (space_close.go)
+	orphans       orphanBook                            // tasks_orphan.go: the open to-dos nobody works on
+	agentNative   agentNativeBook                       // the tools' own archives (agent_archive_native.go)
+	switchQ       switchQueue                           // agents_switch's switches waiting for their agents' turns to end (internal/assistant/agentswitch)
+	fleet         fleetBook                             // what comes from the nodes (fleet.go)
+	convAttention convAttentionComponentRef             // the main conversation's silent-round unread cache (convattention_wire.go)
+	nextSug       atomic.Pointer[suggestnext.Component] // the hub-made next-message suggestions
+	askUp         escalationBook                        // cards that reached the user through an escalation (ask_route.go), under fleet.mu
+	qTimeout      cardpolicy.Book                       // due questions left waiting for the owner (ask_timeout.go)
 	// convswitchComponent is the conversation switch book's component, the Assistant's conversation batch switches
 	// (convswitch_wire.go: convswitch() reads it, and makes it for a Service a test builds as a literal).
 	convswitchComponent atomic.Pointer[convswitch.Component]
@@ -594,8 +596,8 @@ type Service struct {
 	// before it claims the ledger (tests: an older in-flight post racing a replacement).
 	postCardHook func(proto.Interaction)
 	trust        trustBook // machine_trust.go: the computers waiting to be confirmed
-	// readinessComponent is the main conversation's readiness (readiness_wire.go: readiness() reads it, and makes it
-	// for a Service a test builds as a literal).
+	// readinessComponent holds the main conversation's readiness, made at first use for a Service a test builds as
+	// a literal too.
 	readinessComponent atomic.Pointer[readiness.Component]
 
 	// pieceWriteHook, when set, runs as a write of part_of/after (editTodo, insertTodo) has passed its caller's check
@@ -727,7 +729,6 @@ func New(o Options) *Service {
 	s.agentArchiveRoutes()
 	s.spaceCloseRoutes()
 	s.idleArchiveRoutes()
-	s.agentNaming().Routes()
 	s.alwaysRoutes()
 	s.infoAccessRoutes()
 	s.trackRoutes()
@@ -771,7 +772,6 @@ func New(o Options) *Service {
 	s.profileRoutes()
 	s.entries().Routes()
 	s.skillImportRoutes()
-	s.readiness().Routes()
 	setuproutes.Routes(s, s.managerIdentity(), s.settingsChanged)
 	s.availability().AvailabilityRoutes()
 	s.handle(assistantwire.RouteHandoffLatency, handoffstats.Handler(s.location, func() any { return s.workDB() }, s.handoffsPending))
@@ -787,7 +787,7 @@ func New(o Options) *Service {
 	s.schedule().ScheduleGrantRoutes()
 	reg := s.newRegistry() // the typed seam the modules register through (seam_ports.go)
 	defer reg.Seal()       // New returns it sealed: registering later is a defect
-	assembly.Register(reg, s.store, s,
+	assembly.Register(reg, s.store, s, s.agentNaming(), s.readiness(),
 		func(id string) (string, bool) { m, ok := s.fleetMachine(id); return m.ID, ok },
 		s.extensionReaderRequest,
 		s.entityHidesSession,
@@ -1791,7 +1791,7 @@ func (s *Service) userSpokeMessage(ctx context.Context, r SessionRef, text, clie
 	s.withdrawWaitingCards(r.SessionID)
 	s.askLaterSpoke(ctx, r.SessionID) // one asked without waiting stays up; that they wrote is kept (ask_later.go)
 	s.unarchiveOnSend(r.MachineID, r.SessionID)
-	dropped, promoted := s.suggestDrop(r.MachineID, r.SessionID), s.agentPrefs().PromoteCaptured(ctx, r.MachineID, r.SessionID, wasFolded)
+	dropped, promoted := s.suggestNext().Drop(r.MachineID, r.SessionID), s.agentPrefs().PromoteCaptured(ctx, r.MachineID, r.SessionID, wasFolded)
 	if dropped || promoted || s.supervisedQuietUnreadEnabled() || s.agentPrefs().UnreadQuietPolicy().Any() { // a message went in: its suggestion is spent (suggest_next.go) and quiet-unread surfaces
 		s.publishSessions(r.MachineID)
 	}

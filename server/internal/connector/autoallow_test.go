@@ -87,6 +87,8 @@ func TestAutoAllowRuleShapes(t *testing.T) {
 		{"money", "ext", "ext_pay", AutoAllowConversation, "conv_1", "", "", AutoAllowWhileConversation, false},
 		{"payment word", "ext", "ext_payment_create", AutoAllowConversation, "conv_1", "", "", AutoAllowWhileConversation, false},
 		{"credential", "ext", "ext_set_password", AutoAllowConversation, "conv_1", "", "", AutoAllowWhileConversation, false},
+		{"disable two-factor authentication", "idp", "idp_disable_2FA", AutoAllowConversation, "conv_1", "", "", AutoAllowWhileConversation, false},
+		{"disable two-factor login", "disable", "disable_2FA_login", AutoAllowConversation, "conv_1", "", "", AutoAllowWhileConversation, false},
 		{"irreversible", "ext", "ext_delete", AutoAllowConversation, "conv_1", "", "", AutoAllowWhileConversation, false},
 		{"mail non-sensitive draft", "mail", "mail_draft", AutoAllowConversation, "conv_1", "", "", AutoAllowWhileConversation, true},
 		{"mail non-sensitive label", "mail", "mail_label", AutoAllowToolTarget, "", "account_id", "acc_1", AutoAllowDay, true},

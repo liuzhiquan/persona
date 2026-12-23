@@ -25,8 +25,7 @@ var ErrDRQuarantined = &rpc.Error{Code: assistantwire.CodeDRQuarantined, Message
 
 // ErrExecutionUncertain distinguishes a durable interrupted/unknown apply from an operation that is known not to have
 // started: a claim wraps it when the card's row says an earlier execution began. A restored owner claim must never
-// turn the former into a confident cancellation or run it again. The root's approval journal wraps it too
-// (errApprovalExecutionUncertain).
+// turn the former into a confident cancellation or run it again.
 var ErrExecutionUncertain = errors.New("the earlier approval execution outcome is uncertain")
 
 // preparedApprovalStore is the durable storage seam for manager-owned prepared approvals (#21461).

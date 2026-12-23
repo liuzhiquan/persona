@@ -19,14 +19,14 @@ func TestStartsLifecycleAndConcurrency(t *testing.T) {
 	if _, known, amb := s.Space("mac", ""); known || amb {
 		t.Fatalf("zero Space = (%v, %v), want (false, false)", known, amb)
 	}
-	end1 := s.Begin("mac", "", "s1")
+	end1 := s.Begin("mac", "s1", sessionauth.StartCatalog{})
 	if !s.Active("mac") {
 		t.Fatal("expected active start on mac")
 	}
 	if sp, known, amb := s.Space("mac", "s1"); sp != "" || !known || amb {
 		t.Fatalf("Space(mac, s1) = (%q, %v, %v), want ('', true, false)", sp, known, amb)
 	}
-	end2 := s.Begin("mac", identity.SpaceHealth, "s2")
+	end2 := s.Begin("mac", "s2", sessionauth.NewStartCatalog(identity.SpaceHealth, "", false, false))
 	if _, known, amb := s.Space("mac", ""); known || !amb {
 		t.Fatalf("concurrent spaces should be ambiguous: known=%v amb=%v", known, amb)
 	}
@@ -52,7 +52,7 @@ func TestStartsLifecycleAndConcurrency(t *testing.T) {
 		wg.Add(1)
 		go func(n int) {
 			defer wg.Done()
-			done := s.Begin("box", "", "")
+			done := s.Begin("box", "", sessionauth.StartCatalog{})
 			_ = s.Active("box")
 			_, _, _ = s.Space("box", "")
 			done()
@@ -62,6 +62,41 @@ func TestStartsLifecycleAndConcurrency(t *testing.T) {
 	if s.Active("box") {
 		t.Fatal("expected box inactive after concurrent starts completed")
 	}
+}
+
+func TestStartsCatalog(t *testing.T) {
+	var starts sessionauth.Starts
+	owner := sessionauth.NewStartCatalog("work", "user", true, false)
+	routine := sessionauth.NewStartCatalog("work", "task", false, false)
+	check := func(id string, want sessionauth.StartCatalog, wantKnown, wantPending bool) {
+		t.Helper()
+		if got, known, pending := starts.Catalog("mac", id); got != want || known != wantKnown || pending != wantPending {
+			t.Fatalf("Catalog(%q) = (%+v, %v, %v), want (%+v, %v, %v)", id, got, known, pending, want, wantKnown, wantPending)
+		}
+	}
+	empty := sessionauth.StartCatalog{}
+	endOwner := starts.Begin("mac", "", owner)
+	check("runtime-id", owner, true, true)
+	check("", empty, false, false)
+
+	endRoutine := starts.Begin("mac", "", routine)
+	check("runtime-id", empty, false, true) // agreeing on space does not identify a start
+	named := starts.Begin("mac", "owner-id", owner)
+	check("owner-id", owner, true, true)
+	check("runtime-id", empty, false, true)
+
+	duplicate := starts.Begin("mac", "work", routine)
+	check("work", routine, true, true)
+	duplicate()
+	duplicate = starts.Begin("mac", "owner-id", routine)
+	check("owner-id", empty, false, true)
+	duplicate()
+	check("owner-id", owner, true, true)
+	endOwner()
+	endRoutine()
+	check("runtime-id", empty, false, false) // a sole preassigned start still requires its own ID
+	named()
+	check("owner-id", empty, false, false)
 }
 
 func TestIsGuestCwd(t *testing.T) {

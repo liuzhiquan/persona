@@ -33,11 +33,11 @@ func (n *Node) sessionsExists(ctx context.Context, p devicewire.SessionsExistsPa
 	n.mu.Lock()
 	list, at := n.sessionProbeList, n.sessionProbeAt
 	n.mu.Unlock()
-	if !sessionexec.FreshProbeInventory(at, time.Now()) {
-		return none, errors.New("sessions.exists: fresh session inventory unavailable")
-	}
 	if sessionexec.InventoryContains(list, string(p.SessionID)) {
 		return devicewire.SessionsExistsReply{Exists: true}, nil
+	}
+	if !sessionexec.FreshProbeInventory(at, time.Now()) {
+		return none, errors.New("sessions.exists: fresh session inventory unavailable")
 	}
 	if err := ctx.Err(); err != nil {
 		return none, err

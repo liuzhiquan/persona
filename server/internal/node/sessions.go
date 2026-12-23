@@ -69,6 +69,10 @@ func (n *Node) sessionList(ctx context.Context, refreshAgents bool) []proto.Sess
 func (n *Node) sessionListWithCompleteness(ctx context.Context, refreshAgents bool) ([]proto.Session, bool) {
 	pass := newCodexListPass()
 	list := n.sessionListIn(ctx, refreshAgents, pass)
+	if n.writerSnapshotReplaced(pass) {
+		pass = n.newPollListPass()
+		list = n.sessionListIn(ctx, false, pass)
+	}
 	return list, n.sessionListIncomplete(pass, true) || ctx.Err() != nil
 }
 
@@ -98,7 +102,6 @@ func (n *Node) sessionListIncomplete(pass *codexListPass, recordLog bool) bool {
 	return incomplete
 }
 
-// sessionListIn is sessionList looking up through pass (nil: each time).
 func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *codexListPass) []proto.Session {
 	if refreshAgents {
 		_ = n.refreshHosts(ctx)
@@ -125,7 +128,6 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 
 	n.checkMissingQueuedModels(agents)
 
-	// Hand the row agents to the pass so per-row transcript lookup can skip the TRAE probe for non-TRAE rows.
 	if pass != nil {
 		if n.codices != nil {
 			pass.index = &n.codices.index
@@ -1216,9 +1218,7 @@ func (n *Node) pollAgents(ctx context.Context) {
 				due = append(due, h)
 			}
 		}
-		// The transcripts (revs) are checked every tick regardless; a host that does not answer (not installed or not
-		// running) does not stop the list: runtimes, the assistant and the transcripts do not need it. Its agents stay
-		// as last seen (refreshHosts).
+		// Host failures leave the last agent snapshot in place.
 		if len(due) > 0 {
 			failed, _ := n.refreshHostsWithFailures(ctx, due...)
 			now = time.Now()
@@ -1231,7 +1231,7 @@ func (n *Node) pollAgents(ctx context.Context) {
 		pass := n.newPollListPass()
 		list := n.sessionListIn(ctx, false, pass)
 		listed = time.Now()
-		if n.outsideListGen.Load() != gen {
+		if n.outsideListGen.Load() != gen || n.writerSnapshotReplaced(pass) {
 			gen = n.outsideListGen.Load()
 			pass = n.newPollListPass()
 			list = n.sessionListIn(ctx, false, pass)
@@ -1244,17 +1244,10 @@ func (n *Node) pollAgents(ctx context.Context) {
 	}
 }
 
-// publish pushes a rebuilt list to the hub: the whole list when anything it shows changed, else only the revs that
-// moved (a transcript grew: a few bytes instead of the list, so the app can pull those sessions). It returns the
-// revs that moved. Runtimes (runtimes.go) publish through it too when their list changes. Nothing goes while the hub
-// has yet to say whether botmux's sessions are listed (botmuxPending), nor a list the manager holds already, byte for
-// byte (sessions_sent.go).
 func (n *Node) publish(list []proto.Session, incomplete bool) map[string]int64 {
 	return n.publishChecked(list, incomplete, false, 0)
 }
 
-// publishGen is publish that drops a pollAgents snapshot if outsideListGen advanced while the list was being built or
-// before it reached the wire, preventing a stale Approve=false snapshot from overwriting a freshly flushed list.
 func (n *Node) publishGen(list []proto.Session, gen uint64, incomplete bool) map[string]int64 {
 	return n.publishChecked(list, incomplete, true, gen)
 }

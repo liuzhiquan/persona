@@ -8,7 +8,6 @@ import (
 	"io"
 	"net/http"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -113,17 +112,7 @@ func (s *Service) guardTools(ctx context.Context, machine, session string, tools
 	if tools == nil && identityErr != nil {
 		return nil, identityErr
 	}
-	denied := s.guardDeniedForDiscovery(ctx, machine, session)
-	if len(denied) == 0 {
-		return tools, identityErr
-	}
-	out := make([]proto.Tool, 0, len(tools))
-	for _, tool := range tools {
-		if !denied[tool.Name] {
-			out = append(out, tool)
-		}
-	}
-	return out, identityErr
+	return dispatchguard.FilterTools(tools, s.guardDeniedForDiscovery(ctx, machine, session)), identityErr
 }
 
 // ToolsFor is the assistant's own tool list for one conversation.
@@ -146,14 +135,6 @@ func (s *Service) ToolsFor(ctx context.Context, machine, session string) []proto
 		return []proto.Tool{}
 	}
 	return visibility.Filter(append(guarded, s.spaceTools(ctx, machine, session)...), compat.MCPToolIdentity)
-}
-
-func strictGuardJSON(data []byte, out any) error {
-	return dispatchguard.StrictDispatchGuardJSON(data, out)
-}
-
-func normalizeDispatchGuard(data []byte) (DispatchGuard, error) {
-	return dispatchguard.NormalizeDispatchGuard(data)
 }
 
 // guardDecisionCapture keeps one effective decision shared by filtering and the revision returned for that list.
@@ -208,18 +189,9 @@ func (s *Service) guardDiscoveryCursorChecked(ctx context.Context, machine, sess
 		base += ":external-sources-read"
 	}
 	if s.homeTerminalListed(ctx, machine, session) {
-		base += ":home-terminal" // a conversation's start noted it is not the owner's (an aside's): it lists again
+		base += ":home-terminal"
 	}
-	denied := s.guardDeniedForDiscovery(ctx, machine, session)
-	if len(denied) == 0 {
-		return assistantwire.MCPVisibilityCursor(base, decision), nil
-	}
-	names := make([]string, 0, len(denied))
-	for name := range denied {
-		names = append(names, name)
-	}
-	slices.Sort(names)
-	return assistantwire.MCPVisibilityCursor(base+":guard="+strings.Join(names, ","), decision), nil
+	return assistantwire.MCPVisibilityCursor(dispatchguard.CatalogCursor(base, s.guardDeniedForDiscovery(ctx, machine, session)), decision), nil
 }
 
 func (s *Service) dispatchGuardRoutes() {
@@ -254,7 +226,7 @@ func (s *Service) dispatchGuardRoutes() {
 		var in struct {
 			Guard json.RawMessage `json:"dispatch_guard"`
 		}
-		if err := strictGuardJSON(body, &in); err != nil {
+		if err := dispatchguard.StrictDispatchGuardJSON(body, &in); err != nil {
 			apierr.Write(w, http.StatusBadRequest, err)
 			return
 		}
@@ -262,7 +234,7 @@ func (s *Service) dispatchGuardRoutes() {
 			apierr.Write(w, http.StatusBadRequest, i18n.Err("assistant-dispatch_guard.required"))
 			return
 		}
-		guard, err := normalizeDispatchGuard(in.Guard)
+		guard, err := dispatchguard.NormalizeDispatchGuard(in.Guard)
 		if err != nil {
 			apierr.Write(w, http.StatusBadRequest, err)
 			return

@@ -498,7 +498,11 @@ func runHub(ctx context.Context, b update.Build, cfg *Config, budget *shutdownBu
 	if controlled == nil && h.slot == nil {
 		h.upd.start(ctx)
 	}
-	go h.adminStartup(ctx) // the admin UI's first-run setup code, while it has no password (admin_setupcode.go)
+	go func() { // the admin UI's first-run setup code, while it has no password (httpauth/admin_setupcode.go)
+		if store, ok := h.adminDB(); ok {
+			h.adminCore().Startup(ctx, store)
+		}
+	}()
 	if err := h.startPublic(ctx); err != nil {
 		return err
 	}

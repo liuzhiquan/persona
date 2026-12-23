@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/sessionauth"
 	"github.com/nwverse/persona/server/internal/assistant/webpublishadapt"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/identity"
@@ -197,6 +198,16 @@ func (s *Service) originMadeMain(ctx context.Context, id string) error {
 func (s *Service) originNoted(ctx context.Context, machine, id string) bool {
 	o, _ := s.originOf(ctx, id)
 	return id != "" && o != nil && (o.MachineID == "" || o.MachineID == machine)
+}
+
+// startingToolCatalog is listing evidence only. A recorded origin wins over in-flight facts.
+func (s *Service) startingToolCatalog(ctx context.Context, machine, id string) (sessionauth.StartCatalog, bool, bool) {
+	if start, identified, pending := s.startingAssistants.Catalog(s.canonical(machine), id); pending {
+		if o, known := s.originOf(ctx, id); known && o == nil {
+			return start, identified, true
+		}
+	}
+	return sessionauth.StartCatalog{}, false, false
 }
 
 // originOf is the book's entry for conversation id (nil for none, an entry never changed in place); known is false

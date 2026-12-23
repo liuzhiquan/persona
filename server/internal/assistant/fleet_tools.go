@@ -133,28 +133,32 @@ func (s *Service) ownerConversationTools(ctx context.Context, machine, session s
 	if s.homeTerminalListed(ctx, machine, session) {
 		names = append(names, hometerm.ToolName)
 	}
-	if _, ok := s.ext.(exttools.TaskOfferReader); ok && s.extensionDiscoveryCaller(ctx, machine, session) {
+	start, starting, _ := s.startingToolCatalog(ctx, machine, session)
+	if _, ok := s.ext.(exttools.TaskOfferReader); ok && (!starting || start.Space() == "") &&
+		(s.extensionDiscoveryCaller(ctx, machine, session) || starting && start.Owner() && s.extensionDiscoveryScope(ctx, machine, session)) {
 		names = append(names, exttools.DiscoverTool)
 	}
 	return localizedMCPTools(toolsNamed(names), s.toolLanguage(ctx))
 }
 
-func (s *Service) extensionDiscoveryCaller(ctx context.Context, machine, session string) bool {
+func (s *Service) extensionDiscoveryScope(ctx context.Context, machine, session string) bool {
 	_, guest, err := s.guestOf(ctx, machine, session)
 	return err == nil && !guest && ctx.Value(asideCallerKey{}) == nil && !extwire.IsWebBundleReviewSession(session) &&
-		s.agentCallerSpace(ctx, machine, session) == "" && (s.externalSourceToolCaller(ctx, machine, session) ||
+		s.agentCallerSpace(ctx, machine, session) == ""
+}
+
+func (s *Service) extensionDiscoveryCaller(ctx context.Context, machine, session string) bool {
+	return s.extensionDiscoveryScope(ctx, machine, session) && (s.externalSourceToolCaller(ctx, machine, session) ||
 		s.userOpened(ctx, session) && s.startedAssistantOn(ctx, machine, session))
 }
 
-// homeTerminalListed: never a guest's conversation or a side chat listing its source's tools (#24424); one the user
-// opened, or one still starting on machine whose origin is not noted yet (its first discovery comes while Start waits
-// on assistant.send, startConversationOn), so the first message's list has it. The discovery cursor follows this.
+// homeTerminalListed excludes guests and side chats listing their source's tools (#24424).
+// The first discovery comes while startConversationOn waits on assistant.send, so an identified owner's start
+// includes it in the first message's list. The discovery cursor follows this decision.
 func (s *Service) homeTerminalListed(ctx context.Context, machine, session string) bool {
-	if session == "" || s.isGuest(ctx, machine, session) || ctx.Value(asideCallerKey{}) != nil {
-		return false
-	}
-	_, starting, several := s.startingSpace(machine, "")
-	return s.userOpened(ctx, session) || (starting || several) && !s.originNoted(ctx, machine, session)
+	_, guest, err := s.guestOf(ctx, machine, session)
+	start, starting, _ := s.startingToolCatalog(ctx, machine, session)
+	return session != "" && err == nil && !guest && ctx.Value(asideCallerKey{}) == nil && (starting && start.Owner() || s.userOpened(ctx, session))
 }
 
 // Discovery with a cursor must distinguish a denied/empty list from a failed state read. Otherwise the failed list is cached until an unrelated link changes.

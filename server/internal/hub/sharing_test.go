@@ -19,6 +19,8 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/hub/publicshare"
+	"github.com/nwverse/persona/server/internal/hub/reviewshares"
+	"github.com/nwverse/persona/server/internal/hub/reviewshares/reviewsections"
 	"github.com/nwverse/persona/server/internal/hub/reviewshares/reviewtest"
 )
 
@@ -416,7 +418,7 @@ func readOnlyReviewRoutes(hub *Hub) http.Handler {
 
 func reviewRoutesAs(hub *Hub, caller principal) http.Handler {
 	mux := http.NewServeMux()
-	hub.reviewOwnerRoutes(mux)
+	reviewshares.RegisterOwnerRoutes(mux, hub.reviewOwnerDeps())
 	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		ctx := context.WithValue(request.Context(), principalKey{}, caller)
 		mux.ServeHTTP(writer, request.WithContext(ctx))
@@ -538,7 +540,7 @@ func TestReviewSectionLabelsSeenAndPersistentEcho(t *testing.T) {
 	}
 	mgr.mu.Unlock()
 
-	reviewtest.CheckEcho(t, fixture, reviewSectionLabels, messages, func() (assistantwire.InboxRound, assistantwire.HTTPRequest) {
+	reviewtest.CheckEcho(t, fixture, reviewsections.Labels, messages, func() (assistantwire.InboxRound, assistantwire.HTTPRequest) {
 		mgr.mu.Lock()
 		defer mgr.mu.Unlock()
 		if len(mgr.rounds) != 1 {

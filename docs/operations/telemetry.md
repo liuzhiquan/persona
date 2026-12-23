@@ -87,6 +87,9 @@ the way out.
     (`persona.message.execution`, receipt to the Agent having the message);
   - extension calls by extension, method and outcome;
   - a manager's pulls of its nodes' spans by outcome (`persona.relay.pulls`: `ok`, `empty`, `refused`, `error`);
+  - what the traces lack: sampled requests over their device's limit for the minute
+    (`persona.trace.requests.over_limit`) and spans dropped because the queue to the exporter was full
+    (`persona.trace.spans.dropped`), both without naming a device;
   - the web app's page load, largest paint, slowest interaction, long frames and layout shift.
 - **Traces**: a message's path through the hub (`message.send` with `message.processing`, `message.admission`,
   `message.prepare`, `message.deliver`, and `message.execute` from dispatch to the Agent's first token), each with an

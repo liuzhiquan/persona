@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/hub/httpauth"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
@@ -1046,8 +1047,8 @@ func TestAdminSetupCodeFromLoopback(t *testing.T) {
 	h.cfg.Security.AuthFailures = 3
 	local := &adminClient{t: t, h: mux, remote: "127.0.0.1:1"}
 	code, st, _ := local.do("GET", "/api/v1/admin/state", "")
-	if code != 200 || st["setup_code_required"] != true || st["can_setup"] != true || !h.setupCodeLive() {
-		t.Fatalf("state %d %v (and a code logged: %v)", code, st, h.setupCodeLive())
+	if code != 200 || st["setup_code_required"] != true || st["can_setup"] != true || !h.adminCore().SetupCodeLive() {
+		t.Fatalf("state %d %v (and a code logged: %v)", code, st, h.adminCore().SetupCodeLive())
 	}
 	if _, st, _ := (&adminClient{t: t, h: mux, remote: ip4(192, 168, 1, 20) + ":1"}).do("GET", "/api/v1/admin/state", ""); st["setup_code_required"] != false {
 		t.Fatalf("LAN state %v", st)
@@ -1055,7 +1056,7 @@ func TestAdminSetupCodeFromLoopback(t *testing.T) {
 	if code, out, _ := local.do("POST", "/api/v1/admin/setup", `{"password":"a good password"}`); code != 403 || out["code"] != "setup_code_required" {
 		t.Fatalf("no code: %d %v", code, out)
 	}
-	setup, _ := h.newSetupCode()
+	setup, _ := h.adminCore().NewSetupCode()
 	if code, out, _ := local.do("POST", "/api/v1/admin/setup", `{"password":"a good password","setup_code":"ABCD-EFGH"}`); code != 401 || out["code"] != "bad_setup_code" {
 		t.Fatalf("wrong code: %d %v", code, out)
 	}
@@ -1068,7 +1069,7 @@ func TestAdminSetupCodeFromLoopback(t *testing.T) {
 	if code, st, _ := local.do("POST", "/api/v1/admin/setup", `{"password":"a good password","setup_code":"`+relaxed+`"}`); code != 200 || st["logged_in"] != true {
 		t.Fatalf("right code: %d %v", code, st)
 	}
-	if h.setupCodeLive() || store.hash == "" {
+	if h.adminCore().SetupCodeLive() || store.hash == "" {
 		t.Fatal("the code was not spent")
 	}
 	// The setup-code command: master token over loopback only; nothing to give once a password is set.
@@ -1099,9 +1100,9 @@ func TestAdminSetupCodeFromLoopback(t *testing.T) {
 		t.Fatalf("fresh code: %d %v", code, out)
 	}
 	// Ten minutes later it is gone.
-	later := time.Now().Add(setupCodeLifetime + time.Second)
+	later := time.Now().Add(httpauth.SetupCodeLifetime + time.Second)
 	h.admin.now = func() time.Time { return later }
-	if h.useSetupCode(fresh) {
+	if h.adminCore().UseSetupCode(fresh) {
 		t.Fatal("an expired code worked")
 	}
 }
@@ -1109,7 +1110,7 @@ func TestAdminSetupCodeFromLoopback(t *testing.T) {
 func TestAdminSetupCodeGuessesAreLimited(t *testing.T) {
 	h, _, mux := adminTestHub(t)
 	h.cfg.Security.AuthFailures = 3
-	h.newSetupCode()
+	h.adminCore().NewSetupCode()
 	local := &adminClient{t: t, h: mux, remote: "127.0.0.1:1"}
 	for i := range 3 {
 		if code, _, _ := local.do("POST", "/api/v1/admin/setup", `{"password":"a good password","setup_code":"AAAA-AAAA"}`); code != 401 {

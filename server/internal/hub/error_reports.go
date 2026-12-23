@@ -138,9 +138,9 @@ func recoverPanics(h *Hub, next http.Handler) http.Handler {
 				return
 			}
 			if publicshare.IsPath(r.URL.Path) || strings.Contains(r.URL.Path, "/review-shares") {
-				reviewHeaders(w)
+				publicshare.Headers(w)
 				h.logf("review handler failed on %s", routeOf(r))
-				reviewJSONError(w, http.StatusInternalServerError, "internal", "Internal error")
+				publicshare.Error(w, http.StatusInternalServerError, "internal", "Internal error")
 				return
 			}
 			stack := debug.Stack()

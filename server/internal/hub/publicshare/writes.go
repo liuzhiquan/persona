@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/hub/reviewshares/reviewsections"
 	"github.com/nwverse/persona/server/internal/lazyre"
 )
 
@@ -201,7 +202,7 @@ func (access *Access) comment(w http.ResponseWriter, r *http.Request, store Stor
 		inviteID = inv.ID
 		inviteLabel = inv.ReviewerLabel
 	}
-	sectionLabel := gateway.SectionLabel(snap.Markdown, sectionKey, "", quoteText)
+	sectionLabel := reviewsections.Label(snap.Markdown, sectionKey, "", quoteText)
 	created, err := store.CreateReviewComment(r.Context(), db.ReviewComment{
 		ID:           cid,
 		SnapshotID:   snap.ID,

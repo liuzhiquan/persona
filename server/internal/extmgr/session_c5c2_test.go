@@ -330,3 +330,22 @@ func TestSessionC5c2StartsWithRecordingBridgeWithoutCapture(t *testing.T) {
 		t.Fatal("C5c2 backend was not installed from the independent provider")
 	}
 }
+
+// TestC5c2PolicySnapshotClientBareDomainRef drives the extension-side
+// sessionport client through the real host handler, which decodes the bare
+// meetingbook.DomainRef with unknown fields rejected.
+func TestC5c2PolicySnapshotClientBareDomainRef(t *testing.T) {
+	fake := &c5c2FakeBackend{}
+	h, _ := newC5c2Harness(t, fake, false)
+	client := h.client(t, h.token)
+	snap, err := client.PolicySnapshot(context.Background(), "rec-1")
+	if err != nil {
+		t.Fatalf("PolicySnapshot through real host handler: %v", err)
+	}
+	if fake.policyReq.RecordingID != "rec-1" {
+		t.Fatalf("host decoded recording_id = %q, want rec-1", fake.policyReq.RecordingID)
+	}
+	if snap.Glossary == nil {
+		t.Fatal("client lost the host's non-nil glossary field")
+	}
+}

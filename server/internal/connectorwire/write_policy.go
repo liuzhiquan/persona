@@ -110,6 +110,10 @@ func nameWords(name string) []string {
 // ActionWords are the lowercase words of an action's name, in order: it is split at underscores, hyphens, dots,
 // spaces and lower-to-upper case changes ("sendMessage", "messages_send", "APITokenCreate" is api, token, create).
 func ActionWords(name string) []string {
+	return actionWords(name, false)
+}
+
+func actionWords(name string, splitAfterDigit bool) []string {
 	var words []string
 	var cur []rune
 	flush := func() {
@@ -124,7 +128,8 @@ func ActionWords(name string) []string {
 		case !unicode.IsLetter(r) && !unicode.IsDigit(r):
 			flush()
 		case unicode.IsUpper(r) && len(cur) > 0 && (unicode.IsLower(cur[len(cur)-1]) ||
-			i+1 < len(rs) && unicode.IsLower(rs[i+1]) && unicode.IsUpper(cur[len(cur)-1])):
+			i+1 < len(rs) && unicode.IsLower(rs[i+1]) &&
+				(unicode.IsUpper(cur[len(cur)-1]) || splitAfterDigit && unicode.IsDigit(cur[len(cur)-1]))):
 			flush()
 			cur = append(cur, r)
 		default:
@@ -159,7 +164,12 @@ func SensitiveWriteName(name string) bool {
 			return true
 		}
 	}
-	words := ActionWords(name)
+	// Preserve the standard split's matches before checking digit boundaries such as OAuth2Token.
+	return isSensitiveWrite(ActionWords(name)) ||
+		strings.ContainsFunc(name, unicode.IsDigit) && isSensitiveWrite(actionWords(name, true))
+}
+
+func isSensitiveWrite(words []string) bool {
 	noun, verb, pin, pinCode := false, false, false, false
 	for i, w := range words {
 		if sensitiveWriteWords[w] {

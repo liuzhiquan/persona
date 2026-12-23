@@ -11,11 +11,13 @@ import (
 	"context"
 	"net/http"
 
+	"github.com/nwverse/persona/server/internal/assistant/agentnaming"
 	"github.com/nwverse/persona/server/internal/assistant/entitylinks"
 	"github.com/nwverse/persona/server/internal/assistant/kernel/seam"
 	"github.com/nwverse/persona/server/internal/assistant/memorymerge"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistant/questionreads"
+	"github.com/nwverse/persona/server/internal/assistant/readiness"
 	"github.com/nwverse/persona/server/internal/assistant/savedplaces"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -26,6 +28,7 @@ import (
 // the platform port they share; the functions are the few questions the root alone can answer, supplied as functions
 // rather than a root Host type.
 func Register(reg *seam.Registry, store func() platform.Store, base platform.Base,
+	naming *agentnaming.Component, readiness *readiness.Component,
 	fleetMachine func(id string) (string, bool),
 	extensionReader func(r *http.Request) *http.Request,
 	hidesSession func(ctx context.Context, c proto.Session) bool,
@@ -37,6 +40,22 @@ func Register(reg *seam.Registry, store func() platform.Store, base platform.Bas
 	reg.Register(questionReadsModule{base: base, fleetMachine: fleetMachine})
 	reg.Register(entityLinksModule{base: base, extensionReader: extensionReader, hidesSession: hidesSession, todoWriter: todoWriter})
 	reg.Register(memorymerge.New(memoryMergeHost{Base: base, machineAndMain: machineAndMain, spaceCwd: spaceCwd}))
+	reg.Register(agentNamingRoutes{component: naming})
+	reg.Register(readinessRoutes{component: readiness})
+}
+
+type agentNamingRoutes struct{ component *agentnaming.Component }
+
+func (m agentNamingRoutes) Name() seam.ModuleName { return seam.NewModuleName("agent-naming") }
+func (m agentNamingRoutes) Register(k seam.Kernel) {
+	m.component.RoutesOn(kernelRoutes{k})
+}
+
+type readinessRoutes struct{ component *readiness.Component }
+
+func (m readinessRoutes) Name() seam.ModuleName { return seam.NewModuleName("readiness") }
+func (m readinessRoutes) Register(k seam.Kernel) {
+	m.component.RoutesOn(kernelRoutes{k})
 }
 
 // kernelRoutes is platform.Routes over the kernel: the components keep their existing Host port while their routes are

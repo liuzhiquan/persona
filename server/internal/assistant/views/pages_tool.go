@@ -88,13 +88,17 @@ func (s *Component) PageCallerOf(ctx context.Context, machine, session string, l
 	if _, guest, err := s.host.GuestOf(ctx, machine, session); err != nil || guest {
 		return PageCaller{}, RefusePage("a meeting guest does not make dashboards.")
 	}
-	if s.host.OutwardReader(ctx, machine, session) {
+	var outward, startingRoutine, starting bool
+	if listing {
+		outward, startingRoutine, starting = s.startingPageScope(ctx, machine, session)
+	}
+	if outward || !starting && s.host.OutwardReader(ctx, machine, session) {
 		return PageCaller{}, RefusePage("a conversation that writes to other people (the Inbox's, Lark /agent's, an extension's) does not make dashboards; the owner can ask for one in the main conversation.")
 	}
 	if s.host.IsBackground(ctx, s.host.SupervisionHoldKey(ctx, session)) {
 		return PageCaller{}, RefusePage("the background supervisor does not make dashboards.")
 	}
-	if routine, err := s.host.RoutineConversation(ctx, machine, session); err != nil || routine {
+	if routine, err := s.host.RoutineConversation(ctx, machine, session); err != nil || routine || startingRoutine {
 		return PageCaller{}, RefusePage("a scheduled routine's run does not make dashboards; the conversation the owner talks in does.")
 	}
 	if !listing {
@@ -156,7 +160,20 @@ func (c *Component) WebPublishListed(ctx context.Context, machine, session strin
 	if _, guest, err := c.host.GuestOf(ctx, machine, session); err != nil || guest {
 		return false
 	}
+	if outward, _, starting := c.startingPageScope(ctx, machine, session); starting {
+		return !outward
+	}
 	return !c.host.OutwardReader(ctx, machine, session)
+}
+
+// startingPageScope is used only when advertising tools. The write paths still require OutwardReader's recorded origin.
+func (c *Component) startingPageScope(ctx context.Context, machine, session string) (outward, routine, starting bool) {
+	if host, ok := c.host.(interface {
+		StartingPageScope(context.Context, string, string) (outward, routine, starting bool)
+	}); ok {
+		return host.StartingPageScope(ctx, machine, session)
+	}
+	return false, false, false
 }
 
 // The database reserves owner kinds for later Managers. Only these two

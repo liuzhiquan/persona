@@ -419,7 +419,8 @@ func taskInboxArchive(it *InboxItem, task string) string {
 }
 
 func (s *Service) inboxReconcileTools(ctx context.Context, machine, session string) []proto.Tool {
-	if machine == "" || session == "" || s.isPageRoutineConversation(ctx, machine, session) || s.isGuest(ctx, machine, session) || s.isInboxModelCall(ctx, machine, session, "") {
+	start, identified, pending := s.startingToolCatalog(ctx, machine, session)
+	if machine == "" || session == "" || pending && (!identified || start.Origin() == OriginInbox) || s.isPageRoutineConversation(ctx, machine, session) || s.isGuest(ctx, machine, session) || s.isInboxModelCall(ctx, machine, session, "") {
 		return nil
 	}
 	return localizedMCPTools(toolsNamed([]string{inboxreconcile.ToolName}), s.toolLanguage(ctx))

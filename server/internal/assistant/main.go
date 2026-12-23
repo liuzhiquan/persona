@@ -174,10 +174,6 @@ func MainWith(ctx context.Context, build update.Build, stdin io.Reader, h MainHo
 	return run(ctx, build, o)
 }
 
-func tokenTaken(ctx context.Context, hub, token string, client *http.Client, logf func(string, ...any)) error {
-	return managerhost.TokenTaken(ctx, hub, token, client, logf)
-}
-
 // DeployService is PERSONA_ASSISTANT_DEPLOY for the built-in manager as a service of its own on the hub's machine
 // (its unit sets it): the binding in its manager.json, no token on stdin, hub.json's sections its own to take over
 // (the same machine, as for the hub's child).
