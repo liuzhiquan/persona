@@ -11,7 +11,6 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -655,24 +654,6 @@ func TestPushSentOutcomeWritebackInMemory(t *testing.T) {
 			t.Fatalf("callback event2 = %+v", ev2)
 		}
 	})
-}
-
-func TestSanitizePushError(t *testing.T) {
-	urlErr := &url.Error{
-		Op:  "Post",
-		URL: "https://api.push.apple.com/3/device/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-		Err: context.DeadlineExceeded,
-	}
-	if got := sanitizePushError(urlErr); got != "request timeout" {
-		t.Fatalf("sanitizePushError(deadline) = %q, want request timeout", got)
-	}
-	raw := errors.New("Authorization: Bearer secret-grant-value for https://relay.example.com/v1/push token 0123456789abcdef0123456789abcdef")
-	got := sanitizePushError(raw)
-	for _, leaked := range []string{"secret-grant-value", "https://relay.example.com", "0123456789abcdef0123456789abcdef"} {
-		if strings.Contains(got, leaked) {
-			t.Fatalf("sanitizePushError leaked %q in %q", leaked, got)
-		}
-	}
 }
 
 // End-to-end test over the real Hub + Bus + Assistant Manager + Postgres stack: notify_user returns immediately with

@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/hub/pushburst"
 )
 
 // Attention modes, as the hub delivers pushes in them (#13503, docs/server/server.md "Attention modes"). The mode is the
@@ -53,14 +54,7 @@ func (p *Pusher) hushRule(rule quietRule) quietRule {
 	return rule
 }
 
-// attentionPush is what the attention filter knows of policy, at level. The track counts only from the manager that
-// reports the mode (the built-in assistant, whose tracks the focus names): another manager could name the track in
-// focus to slip a push past immersive mode, so its pushes carry none.
+// attentionPush delegates to the pure rule beside the grading evaluator.
 func attentionPush(policy pushPolicy, level string) assistantwire.AttentionPush {
-	track := ""
-	if policy.manager == assistantwire.AssistantID {
-		track = policy.track
-	}
-	return assistantwire.AttentionPush{Level: level, Depth: policy.depth, Track: track, MachineID: policy.machineID,
-		SessionID: policy.sessionID, Done: policy.done, System: policy.system}
+	return pushburst.AttentionPush(gradingPolicyOf(policy), level)
 }

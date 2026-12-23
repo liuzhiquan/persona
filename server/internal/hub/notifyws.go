@@ -43,13 +43,7 @@ type pushOutcome struct {
 }
 
 func (o pushOutcome) reason() string {
-	switch {
-	case o.devices > 0:
-		return ""
-	case o.reachable > 0:
-		return "filtered"
-	}
-	return "no_device"
+	return pushburst.NotifyReason(o.devices, o.reachable)
 }
 
 // notifyDoneUnder marks the push with its collapse and recording IDs and tracks live and offline delivery.

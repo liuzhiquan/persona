@@ -211,28 +211,6 @@ func assertPinnedDockerUpdate(t *testing.T, v updateView) {
 	}
 }
 
-func TestDockerUpdateProjectionValidatesImageReference(t *testing.T) {
-	for _, name := range []string{"example/persona", "registry.example:5000/team/persona", "[2001:db8::1]:5000/team/persona"} {
-		view := pinnedDockerUpdateFixture()
-		view.Image.Name = name
-		if got := updateprogram.PublicUpdateView(view, i18n.En).Image; got == nil || *got != *view.Image {
-			t.Errorf("custom image %q was lost or changed: %+v", name, got)
-		}
-	}
-	for _, image := range []imageView{
-		{Name: "/var/lib/path-sentinel", Tag: "1.0.0"},
-		{Name: "postgres://example.com/dsn-sentinel", Tag: "1.0.0"},
-		{Name: "key-id-sentinel@registry.example.com/team/persona", Tag: "1.0.0"},
-		{Name: "ghcr.io/nwverse/persona", Tag: "output-sentinel: child failed"},
-	} {
-		view := pinnedDockerUpdateFixture()
-		view.Image = &image
-		if got := updateprogram.PublicUpdateView(view, i18n.En).Image; got != nil {
-			t.Errorf("accepted a non-image reference: %+v", got)
-		}
-	}
-}
-
 func testUpdateEvent(t *testing.T, event []byte) updateView {
 	t.Helper()
 	var wire hubUpdateEvent

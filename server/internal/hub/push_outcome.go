@@ -1,32 +1,21 @@
 package hub
 
 import (
-	"context"
 	"errors"
 	"fmt"
-	"net"
-	"net/url"
 	"strings"
 	"sync"
-	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/apns"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
-	"github.com/nwverse/persona/server/internal/lazyre"
+	"github.com/nwverse/persona/server/internal/hub/pushburst"
 )
 
-// pushErrorSummaryMax bounds the sanitized error summary stored in hub_push_sent.last_error and forwarded to managers.
+// Push payload summary bounds.
 const (
-	pushErrorSummaryMax = 160
 	pushTitleSummaryMax = 160
 	pushBodySummaryMax  = 400
-)
-
-var (
-	pushErrorURLPattern    = lazyre.New(`https?://\S+`)
-	pushErrorBearerPattern = lazyre.New(`(?i)\bBearer\s+\S+`)
-	pushErrorTokenPattern  = lazyre.New(`\b[0-9a-fA-F]{32,}\b`)
 )
 
 // pushTrackMeta binds one alert push's logical hub_push_sent.push_id to its transport outcome aggregation and optional
@@ -209,9 +198,8 @@ func apnsStatusError(res apns.Result) error {
 	return fmt.Errorf("APNs %d", res.Status)
 }
 
-// sanitizePushError turns a push transport or preparation error into a short, single-line summary safe to persist in
-// hub_push_sent.last_error and forward to managers. It strips request URLs (which carry APNs device tokens or relay
-// URLs), bearer credentials, remote IP:port endpoints, and raw hex tokens.
+// sanitizePushError keeps hub-specific transport refusals readable and delegates generic redaction and clipping to
+// the pure pushburst rule.
 func sanitizePushError(err error) string {
 	if err == nil {
 		return ""
@@ -223,10 +211,6 @@ func sanitizePushError(err error) string {
 		return "push registration changed before dispatch"
 	case errors.Is(err, apns.ErrInvalidDeviceToken):
 		return "invalid device token"
-	case errors.Is(err, context.DeadlineExceeded):
-		return "request timeout"
-	case errors.Is(err, context.Canceled):
-		return "request canceled"
 	}
 	var refusal *relayRefusal
 	if errors.As(err, &refusal) {
@@ -236,51 +220,11 @@ func sanitizePushError(err error) string {
 		} else if msg := strings.TrimSpace(refusal.msg); msg != "" {
 			parts = append(parts, msg)
 		}
-		return clipPushError(scrubPushErrorText(strings.Join(parts, " ")))
+		return pushburst.CleanErrorText(strings.Join(parts, " "))
 	}
-	var ue *url.Error
-	if errors.As(err, &ue) {
-		if ue.Timeout() {
-			return "request timeout"
-		}
-		if ue.Err != nil {
-			err = ue.Err
-		}
-	}
-	var ne net.Error
-	if errors.As(err, &ne) && ne.Timeout() {
-		return "network timeout"
-	}
-	var opErr *net.OpError
-	if errors.As(err, &opErr) {
-		if opErr.Err != nil {
-			return clipPushError(scrubPushErrorText(fmt.Sprintf("%s: %v", opErr.Op, opErr.Err)))
-		}
-		return clipPushError(scrubPushErrorText(opErr.Op + " failed"))
-	}
-	return clipPushError(scrubPushErrorText(err.Error()))
-}
-
-func scrubPushErrorText(s string) string {
-	s = strings.Join(strings.Fields(s), " ")
-	s = pushErrorURLPattern.ReplaceAllString(s, "<url>")
-	s = pushErrorBearerPattern.ReplaceAllString(s, "Bearer <redacted>")
-	s = pushErrorTokenPattern.ReplaceAllString(s, "<token>")
-	return strings.TrimSpace(s)
-}
-
-func clipPushError(s string) string {
-	return clipPushText(s, pushErrorSummaryMax)
+	return pushburst.SanitizeError(err)
 }
 
 func clipPushText(s string, maxBytes int) string {
-	s = strings.TrimSpace(s)
-	if len(s) <= maxBytes {
-		return s
-	}
-	cut := maxBytes
-	for cut > 0 && !utf8.RuneStart(s[cut]) {
-		cut--
-	}
-	return s[:cut] + "…"
+	return pushburst.ClipText(s, maxBytes)
 }

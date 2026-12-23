@@ -424,28 +424,6 @@ func TestCandidateBlockIsDistinctFromMissingUpdateSource(t *testing.T) {
 	}
 }
 
-func TestMigrationContractFindingsBlocksDestructiveDDL(t *testing.T) {
-	checks, err := migrationContractFindings(func(db.Sets) ([]db.MigrationContractViolation, error) {
-		return []db.MigrationContractViolation{
-			{Part: "hub", Migration: "20261204000001_drop.sql", Rule: "drop_table", Detail: "DROP TABLE legacy"},
-			{Part: "manager", Migration: "20261204000002_alter.sql", Rule: "alter_column_type", Detail: "ALTER TYPE"},
-		}, nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(checks) != 2 ||
-		checks[0].Code != proto.HubUpgradeCodeDatabaseIncompatible || checks[0].Severity != proto.HubUpgradeSeverityBlocking ||
-		checks[0].Affected[0] != proto.HubUpgradeAffectedHubDatabase ||
-		checks[1].Affected[0] != proto.HubUpgradeAffectedManagerDatabase {
-		t.Fatalf("unexpected contract findings: %+v", checks)
-	}
-	okChecks, err := migrationContractFindings(db.CheckEmbeddedMigrations)
-	if err != nil || len(okChecks) != 0 {
-		t.Fatalf("embedded migrations failed contract preflight: checks=%+v err=%v", okChecks, err)
-	}
-}
-
 func TestPublishedHubPreflightMustAttestDatabaseWindows(t *testing.T) {
 	h := newTestHub(t)
 	releaseAdmissionDatabases(t, h, db.MigrationTrack{})

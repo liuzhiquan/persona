@@ -546,29 +546,6 @@ func TestNodeScriptNotifyUnderDefaultPushGrading(t *testing.T) {
 	}
 }
 
-func TestNotifyAnswerLegacyJSON(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		out  *pushOutcome
-		want string
-	}{
-		{"unreported", nil, `{"ok":true}`},
-		{"no device", &pushOutcome{}, `{"devices":0,"ok":true,"reason":"no_device"}`},
-		{"filtered", &pushOutcome{reachable: 1}, `{"devices":0,"ok":true,"reason":"filtered"}`},
-		{"delivered and kept", &pushOutcome{devices: 2, kept: 1}, `{"devices":2,"kept":1,"ok":true}`},
-		{"held", &pushOutcome{held: interceptReasonP1}, `{"devices":0,"held":true,"ok":true,"reason":"ln_p1_held"}`},
-		{"muted is not held", &pushOutcome{dropped: interceptReasonMuted}, `{"devices":0,"ok":true,"reason":"muted"}`},
-		{"cooldown is not held", &pushOutcome{dropped: interceptReasonNotifyCooldown}, `{"devices":0,"ok":true,"reason":"ln_notify_cooldown_10m"}`},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			got, err := json.Marshal(notifyAnswer(tc.out))
-			if err != nil || string(got) != tc.want {
-				t.Errorf("notifyAnswer JSON = %s, %v, want %s", got, err, tc.want)
-			}
-		})
-	}
-}
-
 func TestNotifyMethodDuplicateHandover(t *testing.T) {
 	h := ringHub(t)
 	handler := busMethods[assistantwire.NotifyMethod.Name]

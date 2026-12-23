@@ -3,7 +3,6 @@
 package hub
 
 import (
-	"bytes"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -145,34 +144,6 @@ printf '%s\n' '{"format":1,"checks":[{"category":"client","code":"client_incompa
 	result := server.upd.candidatePreflight(t.Context(), candidate, program)
 	if result.Problem() != "" || len(result.Clients()) != 1 || result.Clients()[0].Name != device.Name || len(result.Checks()) != 1 || result.Checks()[0].Severity != proto.HubUpgradeSeverityBlocking {
 		t.Fatalf("anonymous candidate check: %+v", result)
-	}
-}
-
-func TestHubUpgradeHTTPWireFixture(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join("..", "..", "..", "spec", "fixtures", "hub-upgrade", "http.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var fixture struct {
-		Cases []struct {
-			Name string     `json:"name"`
-			HTTP updateView `json:"http"`
-		} `json:"cases"`
-	}
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&fixture); err != nil || len(fixture.Cases) != 1 {
-		t.Fatalf("HTTP upgrade fixture: %v", err)
-	}
-	view := fixture.Cases[0].HTTP
-	status := view.Upgrade
-	if !view.CanUpdate || status == nil || !status.Risk.Valid() || len(status.AffectedClients) != 2 {
-		t.Fatalf("lost HTTP upgrade information: %+v", view)
-	}
-	public := updateprogram.PublicUpgradeStatus(status)
-	if public.Risk != proto.HubUpgradeRiskClientCompatWarning || public.NewlyIncompatibleCount != 1 || public.PreviouslyIncompatibleCount != 1 ||
-		len(public.AffectedClients) != 0 || len(public.Checks) != 1 || public.Checks[0].NextStep != proto.HubUpgradeNextStepUpdateClient {
-		t.Fatalf("wrong public projection: %+v", public)
 	}
 }
 

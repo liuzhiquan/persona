@@ -22,6 +22,7 @@ import (
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/hub/clientop"
+	"github.com/nwverse/persona/server/internal/hub/pushburst"
 	"github.com/nwverse/persona/server/internal/hub/routeowner"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/managerconf"
@@ -717,32 +718,15 @@ func init() {
 	// ws.broadcast is relayBroadcastFrom's (bus_forward.go).
 }
 
-// notifyAnswer is notify.request's answer for a push that went where out says (nil: not reported). held/reason mark
-// a grading, attention or structured-dedup hold. A mute or keyless cooldown has held=false with its own reason,
-// matching the delivery-drop distinction in POST /api/v1/notify. devices (always there when out is) counts selected
-// device routes, and with none, reason can also be "no_device" or "filtered"; kept counts offline devices that get it
-// on reconnect. A hub before devices answered only ok and held.
+// notifyAnswer adapts the root transport outcome to the pure answer rule in pushburst.
 func notifyAnswer(out *pushOutcome) assistantwire.NotifyResult {
-	res := assistantwire.NotifyResult{OK: true}
 	if out == nil {
-		return res
+		return pushburst.NotifyAnswer(nil)
 	}
-	devices := out.devices
-	res.Devices = &devices
-	res.GradingBasis = out.gradingBasis
-	if out.kept > 0 {
-		res.Kept = out.kept
-	}
-	switch {
-	case out.held != "":
-		res.Held = true
-		res.Reason = out.held
-	case out.dropped != "":
-		res.Reason = out.dropped
-	case out.devices == 0:
-		res.Reason = out.reason()
-	}
-	return res
+	return pushburst.NotifyAnswer(&pushburst.NotifyOutcome{
+		Devices: out.devices, Reachable: out.reachable, Kept: out.kept, Held: out.held, Dropped: out.dropped,
+		GradingBasis: out.gradingBasis,
+	})
 }
 
 // busCodedError puts what the assistant's code tells errors apart by on the wire as a code: a machine the hub does

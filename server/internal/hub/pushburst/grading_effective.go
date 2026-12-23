@@ -323,7 +323,10 @@ func DecisionSource(cfg GradingEffective, outcome GradingOutcome) string {
 	return enabledBy
 }
 
-func attentionPush(policy Policy, level string) assistantwire.AttentionPush {
+// AttentionPush is what the attention filter knows of one push. The track counts only from the manager that reports
+// the mode (the built-in assistant, whose tracks the focus names): another manager could name the track in focus to
+// slip a push past immersive mode, so its pushes carry none.
+func AttentionPush(policy Policy, level string) assistantwire.AttentionPush {
 	track := ""
 	if policy.Manager == assistantwire.AssistantID {
 		track = policy.Track
@@ -383,7 +386,7 @@ func EvaluateGradingDecision(
 	// base push grading config or extension layers.
 	if policy.System {
 		if attn.Active() {
-			v := assistantwire.DecideAttention(attn, attentionPush(policy, assistantwire.LevelP0))
+			v := assistantwire.DecideAttention(attn, AttentionPush(policy, assistantwire.LevelP0))
 			if v.Hold {
 				return GradingEvaluation{
 					Allow:          false,
@@ -435,7 +438,7 @@ func EvaluateGradingDecision(
 	// Active owner attention mode runs first and is never weakened by an extension layer (including
 	// notify_user promotion).
 	if attn.Active() {
-		baseAttn := assistantwire.DecideAttention(attn, attentionPush(policy, baseLevel))
+		baseAttn := assistantwire.DecideAttention(attn, AttentionPush(policy, baseLevel))
 		if baseAttn.Hold {
 			return GradingEvaluation{
 				Allow:          false,
@@ -448,7 +451,7 @@ func EvaluateGradingDecision(
 				AttentionHeld:  true,
 			}
 		}
-		effAttn := assistantwire.DecideAttention(attn, attentionPush(policy, effectiveLevel))
+		effAttn := assistantwire.DecideAttention(attn, AttentionPush(policy, effectiveLevel))
 		if effAttn.Hold {
 			src := cfg.By["notify_user.others"]
 			if policy.MainConv {
